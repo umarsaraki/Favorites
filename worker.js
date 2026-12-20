@@ -1,0 +1,407 @@
+// Favorite - Cloudflare Worker (Telegram webhook + Mini App API + Admin + Ads + Broadcast)
+// Secrets: BOT_TOKEN, WEBHOOK_SECRET   Vars: ADMIN_USERNAME, APP_URL, BOT_USERNAME, BROADCAST_BATCH
+const enc = new TextEncoder();
+const J = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
+const now = () => Math.floor(Date.now() / 1000);
+const day = () => new Date().toISOString().slice(0, 10);
+const tg = (env, m, b) => fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${m}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+
+// ---------- settings cache (60s) ----------
+let SC = { t: 0, v: {} };
+async function settings(env) {
+  if (Date.now() - SC.t < 60000) return SC.v;
+  const r = await env.DB.prepare('SELECT key,value FROM settings').all();
+  SC = { t: Date.now(), v: Object.fromEntries(r.results.map(x => [x.key, x.value])) };
+  return SC.v;
+}
+
+// ---------- Telegram initData verification ----------
+async function hmac(key, msg) {
+  const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode(msg)));
+}
+const hex = u => [...u].map(b => b.toString(16).padStart(2, '0')).join('');
+async function auth(req, env) {
+  const p = new URLSearchParams(req.headers.get('x-init-data') || '');
+  const h = p.get('hash'); p.delete('hash');
+  if (!h) return null;
+  const s = [...p.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => k + '=' + v).join('\n');
+  const sk = await hmac(enc.encode('WebAppData'), env.BOT_TOKEN);
+  if (hex(await hmac(sk, s)) !== h) return null;
+  if (now() - Number(p.get('auth_date')) > 86400) return null;
+  try { return JSON.parse(p.get('user')); } catch { return null; }
+}
+
+// ---------- users ----------
+async function getUser(env, ctx, u) {
+  const uname = (u.username || '').toLowerCase();
+  const isAdmin = !!uname && uname === (env.ADMIN_USERNAME || '').replace('@', '').toLowerCase();
+  let me = await env.DB.prepare('SELECT * FROM users WHERE tg_id=?').bind(u.id).first();
+  const t = now();
+  if (!me || t - (me.last_seen || 0) > 600 || (isAdmin && me.role !== 'admin')) {
+    await env.DB.prepare(`INSERT INTO users(tg_id,username,full_name,photo,last_seen,role) VALUES(?1,?2,?3,?4,?5,?6)
+      ON CONFLICT(tg_id) DO UPDATE SET username=?2,last_seen=?5,role=CASE WHEN ?6='admin' THEN 'admin' ELSE role END`)
+      .bind(u.id, u.username || null, [u.first_name, u.last_name].filter(Boolean).join(' '), u.photo_url || null, t, isAdmin ? 'admin' : 'user').run();
+    if (!me) ctx.waitUntil(bump(env, 'new_users'));
+    me = await env.DB.prepare('SELECT * FROM users WHERE tg_id=?').bind(u.id).first();
+  }
+  return me;
+}
+async function bump(env, col) {
+  if (!['requests', 'new_users', 'errors'].includes(col)) return;
+  await env.DB.prepare(`INSERT INTO usage_daily(day,${col}) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET ${col}=${col}+1`).bind(day()).run();
+}
+
+// ---------- rate limit (per isolate, best effort) ----------
+const RL = new Map();
+function rl(id, S, isPost) {
+  const t = Date.now(); const r = RL.get(id) || { l: 0, c: 0, h: t };
+  if (t - r.h > 36e5) { r.h = t; r.c = 0; }
+  if (r.c >= (+S.rate_limit_per_hour || 100)) return false;
+  if (isPost && t - r.l < (+S.rate_limit_gap_seconds || 1) * 1000) return false;
+  r.l = t; r.c++; RL.set(id, r); return true;
+}
+
+// ---------- ads ----------
+async function pickAds(env, ctx, place, n = 3) {
+  const t = now();
+  const r = (await env.DB.prepare(`SELECT a.id,a.title,a.text,a.image,a.button_text,a.every_n,a.placement FROM ads a
+    LEFT JOIN ad_companies c ON c.id=a.company_id
+    WHERE a.is_active=1 AND (c.id IS NULL OR c.is_active=1) AND a.placement=?1
+    AND (a.start_at IS NULL OR a.start_at<=?2) AND (a.end_at IS NULL OR a.end_at>?2)
+    AND (a.max_impressions IS NULL OR a.impressions<a.max_impressions)
+    ORDER BY a.priority DESC, RANDOM() LIMIT ?3`).bind(place, t, n).all()).results;
+  if (r.length) ctx.waitUntil(env.DB.batch(r.flatMap(a => [
+    env.DB.prepare('UPDATE ads SET impressions=impressions+1 WHERE id=?').bind(a.id),
+    env.DB.prepare('INSERT INTO ad_stats(ad_id,day,impressions) VALUES(?,?,1) ON CONFLICT(ad_id,day) DO UPDATE SET impressions=impressions+1').bind(a.id, day())])));
+  return r;
+}
+
+// ---------- admin generic CRUD ----------
+const TABLES = ['settings', 'nav_items', 'users', 'posts', 'comments', 'applications', 'form_fields', 'banners', 'ad_companies', 'ads', 'broadcasts', 'admin_log', 'channels'];
+const PK = { settings: 'key', users: 'tg_id' };
+const COLS = {};
+const cols = async (env, t) => COLS[t] ||= (await env.DB.prepare(`PRAGMA table_info(${t})`).all()).results.map(c => c.name);
+
+// ---------- API ----------
+async function api(req, env, ctx, p, q) {
+  const gu = await auth(req, env);
+  if (!gu) return J({ error: 'auth' }, 401);
+  const me = await getUser(env, ctx, gu);
+  if (me.is_banned) return J({ error: 'banned' }, 403);
+  const S = await settings(env);
+  const admin = me.role === 'admin';
+  const post = req.method === 'POST';
+  if (!admin && !rl(me.tg_id, S, post)) return J({ error: 'slow' }, 429);
+  ctx.waitUntil(bump(env, 'requests'));
+  const B = post ? await req.json().catch(() => ({})) : {};
+  const D = env.DB, t = now();
+
+  if (p === '/api/bootstrap') {
+    const [nav, ban, f] = await D.batch([
+      D.prepare('SELECT key,label,icon FROM nav_items WHERE is_active=1 ORDER BY sort_order'),
+      D.prepare('SELECT id,page,image,link FROM banners WHERE is_active=1 ORDER BY sort_order'),
+      D.prepare('SELECT * FROM form_fields WHERE is_active=1 ORDER BY sort_order')]);
+    const { privacy_policy, terms, ...pub } = S;
+    return J({ settings: pub, nav: nav.results, banners: ban.results, fields: f.results, me, quota: me.role === 'super_admin' ? await quotaInfo(env, me, S) : null });
+  }
+  if (p === '/api/page') return J({ text: ['privacy_policy', 'terms'].includes(q.get('k')) ? S[q.get('k')] : '' });
+
+  if (p === '/api/feed') {
+    const tab = q.get('tab') || 'home', pg = Math.max(0, +q.get('page') || 0), L = 12;
+    const seed = ((+q.get('seed') || 7) * 2 + 1) % 10007, nh = (+S.new_badge_hours || 24) * 3600;
+    let w = 'p.is_deleted=0 AND u.is_banned=0', o = `(p.id*${seed})%10007`;
+    if (tab === 'new') { w += ` AND p.created_at>${t - nh}`; o = 'p.created_at DESC'; }
+    if (tab === 'available') w += ' AND p.is_available=1';
+    const rows = (await D.prepare(`SELECT p.id,p.author_id,p.type,p.caption,p.duration,p.views,p.likes_count,p.comments_count,p.shares_count,p.created_at,
+      u.full_name,u.username,u.photo,u.country,u.state,u.city,u.gender,u.is_private,u.is_verified,u.extra,
+      EXISTS(SELECT 1 FROM likes l WHERE l.post_id=p.id AND l.user_id=?1) liked,
+      EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=?1 AND f.following_id=p.author_id) following
+      FROM posts p JOIN users u ON u.tg_id=p.author_id WHERE ${w} ORDER BY ${o} LIMIT ${L} OFFSET ${pg * L}`).bind(me.tg_id).all()).results;
+    const items = rows.map(r => {
+      const hide = r.is_private && r.author_id !== me.tg_id && !admin; // private: bayanan mai post a ɓoye
+      const o = { ...r, is_new: r.created_at > t - nh, private: !!r.is_private };
+      if (hide) { o.username = null; o.state = null; o.city = null; o.extra = null; o.photo = null; o.full_name = 'Private'; o.author_id = null; }
+      return o;
+    });
+    const ads = await pickAds(env, ctx, 'feed', 2);
+    if (ads.length) { let n = ads[0].every_n || 4, i = n, k = 0; while (i <= items.length && k < ads.length) { items.splice(i, 0, { ad: ads[k++] }); i += n + 1; } }
+    return J({ items, next: rows.length === L ? pg + 1 : null });
+  }
+  if (p === '/api/ads') return J({ ads: await pickAds(env, ctx, q.get('place') || 'banner', 1) });
+  if (p === '/api/ad/click' && post) {
+    const a = await D.prepare('SELECT link FROM ads WHERE id=?').bind(B.id).first();
+    if (a) ctx.waitUntil(D.batch([D.prepare('UPDATE ads SET clicks=clicks+1 WHERE id=?').bind(B.id),
+      D.prepare('INSERT INTO ad_stats(ad_id,day,clicks) VALUES(?,?,1) ON CONFLICT(ad_id,day) DO UPDATE SET clicks=clicks+1').bind(B.id, day())]));
+    return J({ link: a?.link || null });
+  }
+  // "Watch Now": bot yana aika video kai tsaye zuwa chat ɗin user (babu token a bayyane, babu iyakar girma)
+  if (p === '/api/watch' && post) {
+    const x = await D.prepare('SELECT * FROM posts WHERE id=? AND is_deleted=0').bind(B.id).first();
+    if (!x) return J({ error: 'gone' }, 404);
+    const m = x.type === 'photo' ? 'sendPhoto' : 'sendVideo';
+    await tg(env, m, { chat_id: me.tg_id, [x.type === 'photo' ? 'photo' : 'video']: x.file_id, caption: x.caption || '', protect_content: S.protect_content === '1' });
+    ctx.waitUntil(D.prepare('UPDATE posts SET views=views+1 WHERE id=?').bind(x.id).run());
+    return J({ ok: 1 });
+  }
+  if (p === '/api/like' && post) {
+    const r = await D.prepare('DELETE FROM likes WHERE post_id=? AND user_id=?').bind(B.id, me.tg_id).run();
+    if (r.meta.changes) { await D.prepare('UPDATE posts SET likes_count=MAX(likes_count-1,0) WHERE id=?').bind(B.id).run(); return J({ liked: false }); }
+    await D.batch([D.prepare('INSERT OR IGNORE INTO likes(post_id,user_id) VALUES(?,?)').bind(B.id, me.tg_id), D.prepare('UPDATE posts SET likes_count=likes_count+1 WHERE id=?').bind(B.id)]);
+    return J({ liked: true });
+  }
+  if (p === '/api/comments') return J({ items: (await D.prepare('SELECT c.id,c.text,c.created_at,u.full_name,u.photo,u.is_private,u.tg_id FROM comments c JOIN users u ON u.tg_id=c.user_id WHERE c.post_id=? AND c.is_deleted=0 ORDER BY c.id DESC LIMIT 50').bind(q.get('post_id')).all()).results });
+  if (p === '/api/comment' && post) {
+    const txt = String(B.text || '').trim().slice(0, 300); if (!txt) return J({ error: 'empty' }, 400);
+    await D.batch([D.prepare('INSERT INTO comments(post_id,user_id,text) VALUES(?,?,?)').bind(B.post_id, me.tg_id, txt), D.prepare('UPDATE posts SET comments_count=comments_count+1 WHERE id=?').bind(B.post_id)]);
+    return J({ ok: 1 });
+  }
+  if (p === '/api/share' && post) {
+    ctx.waitUntil(D.prepare('UPDATE posts SET shares_count=shares_count+1 WHERE id=?').bind(B.id).run());
+    return J({ link: deepLink(env, B.id) });
+  }
+  if (p === '/api/follow' && post) {
+    if (B.id === me.tg_id) return J({ error: 'self' }, 400);
+    const r = await D.prepare('DELETE FROM follows WHERE follower_id=? AND following_id=?').bind(me.tg_id, B.id).run();
+    if (!r.meta.changes) await D.prepare('INSERT OR IGNORE INTO follows(follower_id,following_id) VALUES(?,?)').bind(me.tg_id, B.id).run();
+    return J({ following: !r.meta.changes });
+  }
+  if (p === '/api/user') { // duba profile (private = an hana)
+    const id = +q.get('id') || me.tg_id;
+    const u = await D.prepare('SELECT tg_id,username,full_name,photo,country,state,city,gender,bio,extra,role,is_private,is_verified FROM users WHERE tg_id=?').bind(id).first();
+    if (!u) return J({ error: 'none' }, 404);
+    if (u.is_private && id !== me.tg_id && !admin) return J({ error: 'private' }, 403);
+    const [a, b, c, d] = await D.batch([
+      D.prepare('SELECT COUNT(*) n FROM follows WHERE following_id=?').bind(id), D.prepare('SELECT COUNT(*) n FROM posts WHERE author_id=? AND is_deleted=0').bind(id),
+      D.prepare('SELECT COUNT(*) n FROM follows WHERE follower_id=? AND following_id=?').bind(me.tg_id, id),
+      D.prepare('SELECT id,type,caption,views,likes_count,comments_count,created_at FROM posts WHERE author_id=? AND is_deleted=0 ORDER BY id DESC LIMIT 30').bind(id)]);
+    return J({ user: u, followers: a.results[0].n, posts_count: b.results[0].n, following: !!c.results[0].n, posts: d.results });
+  }
+  if (p === '/api/me/update' && post) {
+    const ok = ['full_name', 'phone', 'country', 'state', 'city', 'gender', 'bio', 'extra', 'is_private'];
+    const k = Object.keys(B).filter(x => ok.includes(x)); if (!k.length) return J({ ok: 1 });
+    await D.prepare(`UPDATE users SET ${k.map(x => x + '=?').join(',')} WHERE tg_id=?`).bind(...k.map(x => (x === 'extra' ? JSON.stringify(B[x]) : B[x] ?? null)), me.tg_id).run();
+    return J({ ok: 1 });
+  }
+  if (p === '/api/apply' && post) {
+    if (me.role !== 'user') return J({ error: 'member' }, 409); // member ne tuni
+    const open = await D.prepare("SELECT id FROM applications WHERE user_id=? AND status='pending'").bind(me.tg_id).first();
+    if (open) return J({ error: 'pending' }, 409); // pending: ba za a sake cikawa ba
+    await D.prepare('INSERT INTO applications(user_id,full_name,tg_username,phone,country,state,city,gender,photo,about,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(me.tg_id, B.full_name, B.tg_username, B.phone, B.country, B.state, B.city, B.gender, B.photo || me.photo, B.about || '', B.reason).run();
+    return J({ ok: 1 });
+  }
+  if (p === '/api/apply/status') return J({ status: (await D.prepare('SELECT status FROM applications WHERE user_id=? ORDER BY id DESC LIMIT 1').bind(me.tg_id).first())?.status || null });
+
+  // ---------- ADMIN (kai kaɗai) ----------
+  if (p.startsWith('/api/admin/')) {
+    if (!admin) return J({ error: 'forbidden' }, 403);
+    const a = p.slice(11);
+    if (a === 'overview') {
+      const r = await D.batch([
+        D.prepare('SELECT COUNT(*) n,SUM(role=\'super_admin\') sa,SUM(is_banned) banned,SUM(last_seen>?) active24 FROM users').bind(t - 86400),
+        D.prepare('SELECT COUNT(*) n FROM posts WHERE is_deleted=0'),
+        D.prepare("SELECT COUNT(*) n FROM applications WHERE status='pending'"),
+        D.prepare('SELECT * FROM usage_daily ORDER BY day DESC LIMIT 14'),
+        D.prepare('SELECT id,title,impressions,clicks FROM ads ORDER BY clicks DESC LIMIT 5')]);
+      return J({ users: r[0].results[0], posts: r[1].results[0].n, pending_apps: r[2].results[0].n, usage: r[3].results, top_ads: r[4].results, free_daily_limit: 100000 });
+    }
+    if (a === 'approve') {
+      const x = await D.prepare('SELECT * FROM applications WHERE id=?').bind(B.id).first(); if (!x) return J({ error: 'none' }, 404);
+      const st = B.ok ? 'approved' : 'rejected';
+      const st2 = [D.prepare('UPDATE applications SET status=? WHERE id=?').bind(st, B.id)];
+      if (B.ok) st2.push(D.prepare("UPDATE users SET role='super_admin',full_name=?,phone=?,country=?,state=?,city=?,gender=? WHERE tg_id=? AND role!='admin'").bind(x.full_name, x.phone, x.country, x.state, x.city, x.gender, x.user_id));
+      await D.batch(st2);
+      ctx.waitUntil(tg(env, 'sendMessage', { chat_id: x.user_id, text: B.ok ? '✅ An amince da kai a matsayin Member. Yanzu kana iya post.' : '❌ An ƙi amincewa da application ɗinka.' }));
+      return J({ ok: 1 });
+    }
+    if (a === 'broadcast') {
+      await D.prepare('INSERT INTO broadcasts(text,post_id) VALUES(?,?)').bind(B.text || '', B.post_id || null).run(); return J({ ok: 1 });
+    }
+    if (a.startsWith('t/')) {
+      const tb = a.slice(2); if (!TABLES.includes(tb)) return J({ error: 'table' }, 400);
+      const pk = PK[tb] || 'id';
+      if (!post) return J({ rows: (await D.prepare(`SELECT * FROM ${tb} ORDER BY rowid DESC LIMIT 100 OFFSET ?`).bind((+q.get('page') || 0) * 100).all()).results });
+      if (B._del !== undefined) await D.prepare(`DELETE FROM ${tb} WHERE ${pk}=?`).bind(B._del).run();
+      else {
+        const c = await cols(env, tb), k = Object.keys(B).filter(x => c.includes(x));
+        const set = k.filter(x => x !== pk).map(x => `${x}=excluded.${x}`).join(',');
+        await D.prepare(`INSERT INTO ${tb}(${k}) VALUES(${k.map(() => '?')}) ON CONFLICT(${pk}) DO ${set ? 'UPDATE SET ' + set : 'NOTHING'}`).bind(...k.map(x => B[x])).run();
+        if (tb === 'settings') SC.t = 0;
+      }
+      ctx.waitUntil(D.prepare('INSERT INTO admin_log(admin_id,action,detail) VALUES(?,?,?)').bind(me.tg_id, tb, JSON.stringify(B).slice(0, 300)).run());
+      return J({ ok: 1 });
+    }
+  }
+  return J({ error: 'notfound' }, 404);
+}
+
+// ---------- Telegram bot (webhook) ----------
+async function onUpdate(u, env) {
+  if (u.my_chat_member) return onChannel(u.my_chat_member, env);
+  const m = u.message; if (!m || !m.from) return;
+  const S = await settings(env);
+  const dummyCtx = { waitUntil: () => {} };
+  const me = await getUser(env, dummyCtx, m.from);
+  if (me.is_banned) return;
+  const btn = { inline_keyboard: [[{ text: S.watch_button || '▶️ Open ' + S.app_name, web_app: { url: appUrl(env, S) } }]] };
+  if ((m.text || '').startsWith('/start')) {
+    return tg(env, 'sendMessage', { chat_id: m.chat.id, text: S.start_message || `Barka da zuwa ${S.app_name}!`, reply_markup: btn });
+  }
+  // admin / super admin: aika video ko hoto = post
+  if (['admin', 'super_admin'].includes(me.role) && (m.video || m.photo)) {
+    const type = m.video ? 'video' : 'photo', f = m.video ? m.video.file_id : m.photo[m.photo.length - 1].file_id;
+    const cap = m.caption || '', avail = /#available/i.test(cap) ? 1 : 0;
+    const qm = await quotaMsg(env, me, S); if (qm) return tg(env, 'sendMessage', { chat_id: m.chat.id, text: qm });
+    const r = await env.DB.prepare('INSERT INTO posts(author_id,type,file_id,thumb_id,caption,duration,is_available) VALUES(?,?,?,?,?,?,?)')
+      .bind(me.tg_id, type, f, m.video?.thumbnail?.file_id || null, cap.replace(/#available/gi, '').trim(), m.video?.duration || null, avail).run();
+    if (S.auto_broadcast === '1') await env.DB.prepare('INSERT INTO broadcasts(text,post_id) VALUES(?,?)').bind(S.new_video_text || '🔥 Sabon video yana nan!', r.meta.last_row_id).run();
+    if (S.channel_notify !== '0') await env.DB.prepare("INSERT INTO broadcasts(text,post_id,target) VALUES(?,?,'channels')").bind(chText(S, type), r.meta.last_row_id).run();
+    return tg(env, 'sendMessage', { chat_id: m.chat.id, text: `✅ An post (#${r.meta.last_row_id})` + (avail ? ' • Available' : '') });
+  }
+}
+
+// ---------- DATABASE: tables suna ƙirƙiruwa da kansu (idempotent) ----------
+// Ƙara table/column: ƙara a SCHEMA (ko ALTERS) sannan ƙara SCHEMA_V da 1. Ba sai ka gudanar da komai da hannu ba.
+const SCHEMA_V = '2';
+const SCHEMA = [
+  "CREATE TABLE IF NOT EXISTS settings (\n  key TEXT PRIMARY KEY,\n  value TEXT\n)",
+  "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('app_name','Favorite'),\n ('tagline','Connect • Discover • Enjoy'),\n ('theme_primary','#7B2FF7'),\n ('theme_accent','#FFC93C'),\n ('new_badge_hours','24'),\n ('rate_limit_per_hour','100'),\n ('rate_limit_gap_seconds','1'),\n ('privacy_policy','Rubuta privacy policy anan daga admin panel.'),\n ('terms','Rubuta terms anan daga admin panel.'),\n ('support_contact','')",
+  "CREATE TABLE IF NOT EXISTS nav_items (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  key TEXT UNIQUE,           \n  label TEXT NOT NULL,\n  icon TEXT,\n  sort_order INTEGER DEFAULT 0,\n  is_active INTEGER DEFAULT 1\n)",
+  "INSERT OR IGNORE INTO nav_items (key,label,icon,sort_order) VALUES\n ('home','Home','home',1),('new','New','play',2),('available','Available','users',3),\n ('bcmb','BC MB','user-plus',4),('profile','Profile','user',5)",
+  "CREATE TABLE IF NOT EXISTS users (\n  tg_id INTEGER PRIMARY KEY,\n  username TEXT,\n  full_name TEXT,\n  phone TEXT,\n  country TEXT,              \n  state TEXT,\n  city TEXT,\n  gender TEXT,\n  photo TEXT,\n  bio TEXT,\n  extra TEXT,                \n  role TEXT DEFAULT 'user',\n  is_private INTEGER DEFAULT 0,\n  is_banned INTEGER DEFAULT 0,\n  is_verified INTEGER DEFAULT 0,\n  post_limit_day INTEGER,    \n  post_limit_total INTEGER,\n  created_at INTEGER DEFAULT (strftime('%s','now')),\n  last_seen INTEGER\n)",
+  "CREATE INDEX IF NOT EXISTS idx_users_role ON users(role)",
+  "CREATE INDEX IF NOT EXISTS idx_users_country ON users(country, gender)",
+  "CREATE TABLE IF NOT EXISTS posts (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  author_id INTEGER NOT NULL,\n  type TEXT DEFAULT 'video', \n  file_id TEXT NOT NULL,\n  thumb_id TEXT,\n  caption TEXT,\n  duration INTEGER,\n  views INTEGER DEFAULT 0,\n  likes_count INTEGER DEFAULT 0,\n  comments_count INTEGER DEFAULT 0,\n  shares_count INTEGER DEFAULT 0,\n  is_available INTEGER DEFAULT 0,  \n  is_deleted INTEGER DEFAULT 0,\n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
+  "CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(is_deleted, created_at DESC)",
+  "CREATE INDEX IF NOT EXISTS idx_posts_author ON posts(author_id)",
+  "CREATE TABLE IF NOT EXISTS likes (\n  post_id INTEGER, user_id INTEGER, created_at INTEGER DEFAULT (strftime('%s','now')),\n  PRIMARY KEY (post_id, user_id)\n)",
+  "CREATE TABLE IF NOT EXISTS comments (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  post_id INTEGER, user_id INTEGER, text TEXT,\n  is_deleted INTEGER DEFAULT 0,\n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
+  "CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id, created_at)",
+  "CREATE TABLE IF NOT EXISTS follows (\n  follower_id INTEGER, following_id INTEGER, created_at INTEGER DEFAULT (strftime('%s','now')),\n  PRIMARY KEY (follower_id, following_id)\n)",
+  "CREATE TABLE IF NOT EXISTS applications (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  user_id INTEGER, full_name TEXT, tg_username TEXT, phone TEXT,\n  country TEXT, state TEXT, city TEXT, gender TEXT, photo TEXT,\n  about TEXT, reason TEXT,\n  status TEXT DEFAULT 'pending',   \n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
+  "CREATE TABLE IF NOT EXISTS form_fields (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  form TEXT,                \n  name TEXT, label TEXT, type TEXT DEFAULT 'text',\n  options TEXT, required INTEGER DEFAULT 0,\n  sort_order INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1\n)",
+  "CREATE TABLE IF NOT EXISTS banners (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  page TEXT DEFAULT 'home', \n  image TEXT, link TEXT,\n  sort_order INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1\n)",
+  "CREATE TABLE IF NOT EXISTS ad_companies (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  name TEXT NOT NULL, contact TEXT, notes TEXT,\n  is_active INTEGER DEFAULT 1,\n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
+  "CREATE TABLE IF NOT EXISTS ads (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  company_id INTEGER,\n  title TEXT, text TEXT, image TEXT, link TEXT, button_text TEXT DEFAULT 'Open',\n  placement TEXT,           \n  every_n INTEGER DEFAULT 3,\n  start_at INTEGER,         \n  end_at INTEGER,           \n  max_impressions INTEGER,  \n  priority INTEGER DEFAULT 1,\n  is_active INTEGER DEFAULT 1,\n  impressions INTEGER DEFAULT 0,\n  clicks INTEGER DEFAULT 0,\n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
+  "CREATE INDEX IF NOT EXISTS idx_ads_active ON ads(is_active, placement, start_at, end_at)",
+  "CREATE TABLE IF NOT EXISTS ad_stats (\n  ad_id INTEGER, day TEXT, impressions INTEGER DEFAULT 0, clicks INTEGER DEFAULT 0,\n  PRIMARY KEY (ad_id, day)\n)",
+  "CREATE TABLE IF NOT EXISTS usage_daily (\n  day TEXT PRIMARY KEY, requests INTEGER DEFAULT 0, new_users INTEGER DEFAULT 0, errors INTEGER DEFAULT 0\n)",
+  "CREATE TABLE IF NOT EXISTS broadcasts (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  text TEXT, post_id INTEGER, cursor INTEGER DEFAULT 0,\n  target TEXT DEFAULT 'users',  \n  sent INTEGER DEFAULT 0, failed INTEGER DEFAULT 0,\n  status TEXT DEFAULT 'running', \n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
+  "CREATE TABLE IF NOT EXISTS admin_log (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  admin_id INTEGER, action TEXT, detail TEXT,\n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
+  "CREATE TABLE IF NOT EXISTS channels (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  chat_id INTEGER UNIQUE, title TEXT, username TEXT, owner_id INTEGER,\n  is_active INTEGER DEFAULT 1,\n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
+  "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('default_post_limit_day','10'),\n ('default_post_limit_total','200'),\n ('channels_enabled','1'),\n ('channel_notify','1'),\n ('channel_text','🔥 Sabon {type} a {app}')"
+];
+const ALTERS = [
+  "ALTER TABLE users ADD COLUMN post_limit_day INTEGER",
+  "ALTER TABLE users ADD COLUMN post_limit_total INTEGER",
+  "ALTER TABLE broadcasts ADD COLUMN target TEXT DEFAULT 'users'"
+]; // don database na tsoho; idan column yana nan, ana yin watsi
+let READY = null;
+const ready = env => READY ||= migrate(env).catch(e => { READY = null; throw e; });
+async function migrate(env) {
+  try { const v = await env.DB.prepare("SELECT value FROM settings WHERE key='schema_v'").first(); if (v?.value === SCHEMA_V) return; } catch {}
+  await env.DB.batch(SCHEMA.map(s => env.DB.prepare(s)));
+  for (const a of ALTERS) { try { await env.DB.prepare(a).run(); } catch {} }
+  await env.DB.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('schema_v',?)").bind(SCHEMA_V).run();
+}
+
+// ---------- quota (iyakar post na super admin) ----------
+async function quotaInfo(env, me, S) {
+  if (me.role === 'admin') return null;
+  const t = now(), d0 = t - (t % 86400); // rana ta UTC
+  const r = await env.DB.prepare('SELECT COALESCE(SUM(created_at>=?1),0) d, COALESCE(SUM(is_deleted=0),0) t FROM posts WHERE author_id=?2').bind(d0, me.tg_id).first();
+  // post_limit_* a user: fanko = default na settings, 0 = babu iyaka
+  return { d: r.d, t: r.t, ld: me.post_limit_day ?? (+S.default_post_limit_day || 0), lt: me.post_limit_total ?? (+S.default_post_limit_total || 0) };
+}
+async function quotaMsg(env, me, S) {
+  const q = await quotaInfo(env, me, S); if (!q) return null;
+  if (q.ld > 0 && q.d >= q.ld) return `⛔ Ka kai iyakar post ɗinka na yau (${q.d}/${q.ld}). Gwada gobe.`;
+  if (q.lt > 0 && q.t >= q.lt) return `⛔ Ka kai jimillar iyakar post ɗinka (${q.t}/${q.lt}). Tuntuɓi admin.`;
+  return null;
+}
+
+// ---------- channels ----------
+const appUrl = (env, S) => env.APP_URL || S.app_url || ''; // APP_URL a bar fanko: ana ɗaukarsa daga /setup
+const deepLink = (env, id) => env.APP_SHORT_NAME
+  ? `https://t.me/${env.BOT_USERNAME}/${env.APP_SHORT_NAME}?startapp=p${id}`
+  : `https://t.me/${env.BOT_USERNAME}?startapp=p${id}`;
+const chText = (S, type) => (S.channel_text || '🔥 Sabon {type} a {app}').replace('{type}', type).replace('{app}', S.app_name || '');
+
+async function onChannel(c, env) { // bot an ƙara / cire shi a channel
+  if (c.chat.type !== 'channel') return;
+  const n = c.new_chat_member, S = await settings(env);
+  if (n.status === 'administrator' && n.can_post_messages !== false) {
+    if (S.channels_enabled === '0') return;
+    await env.DB.prepare(`INSERT INTO channels(chat_id,title,username,owner_id,is_active) VALUES(?1,?2,?3,?4,1)
+      ON CONFLICT(chat_id) DO UPDATE SET title=?2,username=?3,is_active=1`).bind(c.chat.id, c.chat.title, c.chat.username || null, c.from.id).run();
+    await tg(env, 'sendMessage', { chat_id: c.from.id, text: `✅ An haɗa channel ɗin "${c.chat.title}". Za a rika sanar da sabbin posts a ciki.` }).catch(() => {});
+  } else {
+    await env.DB.prepare('UPDATE channels SET is_active=0 WHERE chat_id=?').bind(c.chat.id).run();
+  }
+}
+
+// Sanarwa a channels (a guttsura): saƙo kawai + maɓalli. Ba a saka video/hoto a channel ba.
+async function channelJob(env) {
+  const b = await env.DB.prepare("SELECT * FROM broadcasts WHERE status='running' AND target='channels' ORDER BY id LIMIT 1").first();
+  if (!b) return;
+  const N = +env.BROADCAST_BATCH || 25, S = await settings(env);
+  const cs = (await env.DB.prepare('SELECT id,chat_id FROM channels WHERE id>? AND is_active=1 ORDER BY id LIMIT ?').bind(b.cursor, N).all()).results;
+  if (!cs.length) return void await env.DB.prepare("UPDATE broadcasts SET status='done' WHERE id=?").bind(b.id).run();
+  const p = b.post_id ? await env.DB.prepare('SELECT type FROM posts WHERE id=?').bind(b.post_id).first() : null;
+  const label = p?.type === 'photo' ? (S.view_button || '🖼 View Photo') : (S.watch_button || '▶️ Watch Now');
+  const kb = { inline_keyboard: [[{ text: label, url: deepLink(env, b.post_id || '') }]] };
+  let sent = 0, fail = 0, cur = b.cursor;
+  for (const c of cs) {
+    const r = await tg(env, 'sendMessage', { chat_id: c.chat_id, text: b.text, reply_markup: kb });
+    if (r.status === 429) break;
+    if (r.ok) sent++; else { fail++; if ([400, 403].includes(r.status)) await env.DB.prepare('UPDATE channels SET is_active=0 WHERE id=?').bind(c.id).run(); }
+    cur = c.id;
+  }
+  await env.DB.prepare('UPDATE broadcasts SET cursor=?,sent=sent+?,failed=failed+? WHERE id=?').bind(cur, sent, fail, b.id).run();
+}
+
+export default {
+  async fetch(req, env, ctx) {
+    const url = new URL(req.url), p = url.pathname;
+    if (p === '/setup') { // buɗe sau ɗaya: /setup?key=WEBHOOK_SECRET  -> yana saita webhook da tables
+      if (url.searchParams.get('key') !== env.WEBHOOK_SECRET) return new Response('forbidden', { status: 403 });
+      await ready(env);
+      const miss = ['BOT_TOKEN', 'WEBHOOK_SECRET', 'ADMIN_USERNAME', 'BOT_USERNAME'].filter(k => !env[k]);
+      if (miss.length) return new Response('Variables babu: ' + miss.join(', '));
+      await env.DB.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('app_url',?)").bind(url.origin).run(); SC.t = 0;
+      const r = await tg(env, 'setWebhook', { url: url.origin + '/webhook', secret_token: env.WEBHOOK_SECRET, allowed_updates: ['message', 'my_chat_member'] });
+      return new Response('DB ready\n' + await r.text());
+    }
+    if (p === '/webhook' && req.method === 'POST') {
+      if (req.headers.get('x-telegram-bot-api-secret-token') !== env.WEBHOOK_SECRET) return new Response('forbidden', { status: 403 });
+      const u = await req.json();
+      ctx.waitUntil(ready(env).then(() => onUpdate(u, env)).catch(() => bump(env, 'errors')));
+      return J({ ok: 1 }); // amsa nan take
+    }
+    if (!p.startsWith('/api/')) return env.ASSETS.fetch(req);
+    try { await ready(env); return await api(req, env, ctx, p, url.searchParams); }
+    catch (e) { ctx.waitUntil(bump(env, 'errors')); return J({ error: 'server' }, 500); }
+  },
+
+  // Cron kowane minti: broadcast a guttsura (kauce wa iyakar Telegram da subrequests)
+  async scheduled(e, env, ctx) {
+    await ready(env);
+    ctx.waitUntil(channelJob(env));
+    const b = await env.DB.prepare("SELECT * FROM broadcasts WHERE status='running' AND COALESCE(target,'users')='users' ORDER BY id LIMIT 1").first();
+    if (!b) return;
+    const S = await settings(env), N = +env.BROADCAST_BATCH || 25;
+    const us = (await env.DB.prepare('SELECT tg_id FROM users WHERE tg_id>? AND is_banned=0 ORDER BY tg_id LIMIT ?').bind(b.cursor, N).all()).results;
+    if (!us.length) return void await env.DB.prepare("UPDATE broadcasts SET status='done' WHERE id=?").bind(b.id).run();
+    const kb = { inline_keyboard: [[{ text: S.watch_button || '▶️ Watch Now', web_app: { url: appUrl(env, S) } }]] };
+    const ad = (await pickAds(env, ctx, 'broadcast', 1))[0];
+    const text = b.text + (ad ? `\n\n📢 ${ad.title || ''} ${ad.text || ''}` : '');
+    let sent = 0, fail = 0, cur = b.cursor;
+    for (const x of us) {
+      const r = await tg(env, 'sendMessage', { chat_id: x.tg_id, text, reply_markup: kb });
+      if (r.status === 429) break; // za a ci gaba a run na gaba
+      r.ok ? sent++ : fail++; cur = x.tg_id;
+    }
+    await env.DB.prepare('UPDATE broadcasts SET cursor=?,sent=sent+?,failed=failed+? WHERE id=?').bind(cur, sent, fail, b.id).run();
+  }
+};
