@@ -51,7 +51,7 @@ const FLAG={Nigeria:'🇳🇬',Ghana:'🇬🇭'},ICON={home:'🏠',play:'▶️'
 let B,tab,pg=null,seed=Math.floor(Math.random()*9999),ITEMS={};
 async function api(p,b){const r=await fetch('/api/'+p,{method:b?'POST':'GET',headers:{'x-init-data':tg.initData,'content-type':'application/json'},body:b?JSON.stringify(b):undefined});const j=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(j.error||'err'),{code:r.status,j});return j}
 function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',2200)}
-const err=e=>toast(e.code==429?'⏳ Jira ɗan lokaci':e.j?.error=='pending'?'⏳ Pending ne':'Kuskure, sake gwadawa');
+const err=e=>toast(e.code==429?'⏳ Please wait a moment':e.j?.error=='pending'?'⏳ Already pending':'Something went wrong, try again');
 function sheet(h){$('#sh').innerHTML=`<div class=box><button class=x onclick=closeSheet()>✕</button>${h}</div>`;$('#sh').classList.add('on')}
 function closeSheet(){$('#sh').classList.remove('on')}
 $('#sh').onclick=e=>{if(e.target.id=='sh')closeSheet()};
@@ -59,11 +59,11 @@ const fmt=s=>s?`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`:'';
 const head=()=>`<header><h1>▶ ${esc(B.settings.app_name)}</h1><small>${esc(B.settings.tagline||'')}</small></header>`;
 
 async function boot(){
-  try{B=await api('bootstrap')}catch(e){$('#app').innerHTML=`<p class=empty>${e.code==401?'Buɗe ta cikin Telegram':e.j?.error=='banned'?'An hana ka shiga':'Kuskure'}</p>`;return}
+  try{B=await api('bootstrap')}catch(e){$('#app').innerHTML=`<p class=empty>${e.code==401?'Open this inside Telegram':e.j?.error=='banned'?'You have been banned':'Error'}</p>`;return}
   const s=B.settings,r=document.documentElement.style;r.setProperty('--p',s.theme_primary||'#7B2FF7');r.setProperty('--a',s.theme_accent||'#FFC93C');document.title=s.app_name;
   $('#nav').innerHTML=B.nav.map(n=>`<button data-k="${esc(n.key)}" onclick="go('${esc(n.key)}')"><i>${ICON[n.icon]||esc(n.icon||'•')}</i>${esc(n.label)}</button>`).join('');
   go(B.nav[0]?.key||'home');
-  const sp=tg.initDataUnsafe?.start_param;if(sp&&/^p\d+$/.test(sp))watch(+sp.slice(1)); // daga channel: kai tsaye zuwa video/hoto
+  const sp=tg.initDataUnsafe?.start_param;if(sp&&/^p\d+$/.test(sp))watch(+sp.slice(1)); // from channel: go straight to the video/photo
 }
 function go(k){tab=k;document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.k==k));scrollTo(0,0);
   if(k=='bcmb')bcView();else if(k=='profile')profView();else feedView(k=='new'||k=='available'?k:'home')}
@@ -72,11 +72,11 @@ function go(k){tab=k;document.querySelectorAll('#nav button').forEach(b=>b.class
 function feedView(k){
   const bn=B.banners.filter(b=>b.page=='home');
   $('#app').innerHTML=head()+(k=='home'?`<div class=ban>${bn.length?bn.map(b=>`<div ${b.link?`onclick="tg.openLink('${esc(b.link)}')"`:''}><img src="${esc(b.image)}"></div>`).join(''):`<div>Welcome to ${esc(B.settings.app_name)}</div>`}</div>`:'')
-   +`<h2>${k=='new'?'⚡ New Videos':k=='available'?'👥 Available':'🔥 Latest Videos'}</h2>${k=='new'?`<p class=m>Fresh content within ${B.settings.new_badge_hours||24}h</p>`:''}<div class=grid id=grid></div><button class=btn id=more hidden onclick="loadFeed('${k}')">Ƙari</button>`;
+   +`<h2>${k=='new'?'⚡ New Videos':k=='available'?'👥 Available':'🔥 Latest Videos'}</h2>${k=='new'?`<p class=m>Fresh content within ${B.settings.new_badge_hours||24}h</p>`:''}<div class=grid id=grid></div><button class=btn id=more hidden onclick="loadFeed('${k}')">Load more</button>`;
   pg=0;loadFeed(k)}
 async function loadFeed(k){
   try{const r=await api(`feed?tab=${k}&page=${pg}&seed=${seed}`);pg=r.next;
-    if(!r.items.length&&!$('#grid').children.length)$('#grid').outerHTML='<p class=empty>Babu komai tukuna</p>';
+    if(!r.items.length&&!$('#grid').children.length)$('#grid').outerHTML='<p class=empty>Nothing here yet</p>';
     $('#grid')&&r.items.forEach(i=>$('#grid').insertAdjacentHTML('beforeend',card(i,k)));
     const m=$('#more');if(m)m.hidden=pg==null}catch(e){err(e)}}
 function card(i,k){
@@ -99,9 +99,9 @@ async function share(id){try{const r=await api('share',{id});tg.openTelegramLink
 async function watch(id){let a;try{a=(await api('ads?place=before_video')).ads[0]}catch{}
   if(!a)return doWatch(id);
   sheet(`<div class="card ad"><span class=tag>Sponsored</span>${a.image?`<img src="${esc(a.image)}" style="width:100%;max-height:180px;object-fit:cover">`:''}<div class=info><b>${esc(a.title)}</b>${esc(a.text)}<button class=pb onclick="adClick(${a.id})">${esc(a.button_text||'Open')}</button></div></div><button class=btn onclick="doWatch(${id})">Continue to video ▶</button>`)}
-async function doWatch(id){try{await api('watch',{id});toast('✅ An aika video zuwa chat ɗinka');setTimeout(()=>tg.close(),900)}catch(e){err(e)}}
+async function doWatch(id){try{await api('watch',{id});toast('✅ Video sent to your chat');setTimeout(()=>tg.close(),900)}catch(e){err(e)}}
 async function comments(id){try{const r=await api('comments?post_id='+id);
-  sheet(`<h3>💬 Comments</h3>${r.items.map(c=>`<div class=rw><b>${c.is_private?'Private':esc(c.full_name)}</b><p>${esc(c.text)}</p></div>`).join('')||'<p class=empty>Babu comment</p>'}<input id=ct maxlength=300 placeholder="Rubuta comment..."><button class=btn onclick="sendC(${id})">Send</button>`)}catch(e){err(e)}}
+  sheet(`<h3>💬 Comments</h3>${r.items.map(c=>`<div class=rw><b>${c.is_private?'Private':esc(c.full_name)}</b><p>${esc(c.text)}</p></div>`).join('')||'<p class=empty>No comments yet</p>'}<input id=ct maxlength=300 placeholder="Write a comment..."><button class=btn onclick="sendC(${id})">Send</button>`)}catch(e){err(e)}}
 async function sendC(id){const t=$('#ct').value.trim();if(!t)return;try{await api('comment',{post_id:id,text:t});ITEMS[id]&&ITEMS[id].comments_count++;comments(id)}catch(e){err(e)}}
 
 /* ---------- USER PROFILE ---------- */
@@ -110,7 +110,7 @@ async function openUser(id){try{const r=await api('user?id='+id),u=r.user;
   <p style="margin-top:8px">${esc(u.bio||'')}</p><div class=st><div><b>${r.followers}</b>Followers</div><div><b>${r.posts_count}</b>Posts</div><div><b>${esc(u.gender||'-')}</b>Gender</div></div>
   ${u.tg_id!=B.me.tg_id?`<button class=btn onclick="follow(${u.tg_id},this)">${r.following?'✓ Following':'+ Follow'}</button>`:''}
   ${r.posts.map(p=>`<div class=rw onclick="watch(${p.id})">▶ ${esc(p.caption||'Video #'+p.id)}<br><small class=m>👁 ${p.views} · ❤ ${p.likes_count}</small></div>`).join('')}`)}
-  catch(e){e.j?.error=='private'?toast('🔒 Profile ɗin private ne'):err(e)}}
+  catch(e){e.j?.error=='private'?toast('🔒 This profile is private'):err(e)}}
 
 /* ---------- BC MB ---------- */
 async function bcView(){
@@ -119,9 +119,9 @@ async function bcView(){
   const box=(t,b)=>`<div class=card style="padding:22px;text-align:center;margin-top:12px"><div style="font-size:54px">${t}</div><p style="margin-top:8px">${b}</p></div>`;
   let h=head()+`<div class=ban>${B.banners.filter(b=>b.page=='bcmb').map(b=>`<div><img src="${esc(b.image)}"></div>`).join('')||`<div>Become a Member</div>`}</div>`;
   if(mem)h+=box('✅','<b>Completed</b><br>You are now a member');
-  else if(st=='pending')h+=box('⏳','<b>Pending</b><br>Ana duba application ɗinka. Jira amincewa.');
+  else if(st=='pending')h+=box('⏳','<b>Pending</b><br>Your application is being reviewed. Please wait for approval.');
   else{const C=(s.countries||'Nigeria,Ghana').split(',');
-    h+=(st=='rejected'?'<p class=m style="margin-top:8px">❌ An ƙi application ɗinka na baya. Za ka iya sake cikawa.</p>':'')+`<h2>Membership Registration</h2>
+    h+=(st=='rejected'?'<p class=m style="margin-top:8px">❌ Your previous application was rejected. You can apply again.</p>':'')+`<h2>Membership Registration</h2>
     <label>Full Name *</label><input id=f_full_name value="${esc(B.me.full_name)}">
     <label>Telegram Username *</label><input id=f_tg_username value="${B.me.username?'@'+esc(B.me.username):''}">
     <label>Phone Number *</label><input id=f_phone placeholder="+234...">
@@ -135,9 +135,9 @@ async function bcView(){
   $('#app').innerHTML=h}
 async function submitApp(){
   const g=k=>$('#f_'+k).value.trim(),b={};['full_name','tg_username','phone','country','state','city','gender','reason'].forEach(k=>b[k]=g(k));
-  if(Object.values(b).some(v=>!v))return toast('Cika duk filayen da ke da *');
+  if(Object.values(b).some(v=>!v))return toast('Please fill all required (*) fields');
   b.about=[g('about'),...[...document.querySelectorAll('.dyn')].map(d=>d.dataset.l+': '+d.value)].filter(Boolean).join('\n');
-  try{await api('apply',b);toast('✅ An aika application');bcView()}catch(e){if(e.j?.error=='pending'||e.j?.error=='member')bcView();else err(e)}}
+  try{await api('apply',b);toast('✅ Application submitted');bcView()}catch(e){if(e.j?.error=='pending'||e.j?.error=='member')bcView();else err(e)}}
 
 /* ---------- PROFILE ---------- */
 async function profView(){
@@ -147,15 +147,15 @@ async function profView(){
   $('#app').innerHTML=head()+`<div class=card style="padding:14px;margin-top:6px;display:flex;gap:12px;align-items:center">${m.photo?`<img src="${esc(m.photo)}" style="width:80px;height:80px;border-radius:50%;border:3px solid var(--a)">`:'<div class=ph>👤</div>'}<div><h3>${esc(m.full_name||'User')}</h3><span class=badge>${role}</span><p class=m style="margin-top:4px">${m.username?'@'+esc(m.username):''}<br>${esc([m.state,m.country].filter(Boolean).join(', '))}</p></div></div>
   <div class=st><div><b>${r.posts_count}</b>My Posts</div><div><b>${r.followers}</b>Followers</div><div><b>${m.is_private?'🔒':'🌍'}</b>${m.is_private?'Private':'Public'}</div></div>
   ${row('👤','My Profile','View and manage your profile',`openUser(${m.tg_id})`)}${row('✏️','Edit Profile','Update your information','editProf()')}
-  ${row(m.is_private?'🔒':'🌍','Profile Privacy',m.is_private?'Private (ba a ganin profile ɗinka)':'Public','togglePriv()')}
+  ${row(m.is_private?'🔒':'🌍','Profile Privacy',m.is_private?'Private (your profile is hidden)':'Public','togglePriv()')}
   ${row('🏅','Membership Application','Check your membership status','go(\'bcmb\')')}
   ${row('🛡️','Privacy Policy & Terms','Read our policies','policy()')}
   ${B.settings.support_contact?row('🎧','Help & Support','Get help or contact us',`tg.openTelegramLink('https://t.me/${esc(B.settings.support_contact.replace('@',''))}')`):''}
-  ${B.quota?row('📤','Post Limit',`Yau: ${B.quota.d}/${B.quota.ld||'∞'} · Jimilla: ${B.quota.t}/${B.quota.lt||'∞'}`,'void 0'):''}${m.role=='admin'?row('⚙️','Admin Panel','Full control','adminView()'):''}${row('🚪','Logout','Close the app','tg.close()')}`}
+  ${B.quota?row('📤','Post Limit',`Today: ${B.quota.d}/${B.quota.ld||'∞'} · Total: ${B.quota.t}/${B.quota.lt||'∞'}`,'void 0'):''}${m.role=='admin'?row('⚙️','Admin Panel','Full control','adminView()'):''}${row('🚪','Logout','Close the app','tg.close()')}`}
 async function togglePriv(){try{const v=B.me.is_private?0:1;await api('me/update',{is_private:v});B.me.is_private=v;toast(v?'🔒 Private':'🌍 Public');profView()}catch(e){err(e)}}
 function editProf(){const m=B.me,C=(B.settings.countries||'Nigeria,Ghana').split(',');
   sheet(`<h3>Edit Profile</h3><label>Full name</label><input id=e_full_name value="${esc(m.full_name)}"><label>Phone</label><input id=e_phone value="${esc(m.phone)}"><label>Country</label><select id=e_country>${C.map(c=>`<option ${c.trim()==m.country?'selected':''}>${esc(c.trim())}</option>`).join('')}</select><label>State</label><input id=e_state value="${esc(m.state)}"><label>City</label><input id=e_city value="${esc(m.city)}"><label>Gender</label><select id=e_gender><option ${m.gender=='Male'?'selected':''}>Male</option><option ${m.gender=='Female'?'selected':''}>Female</option></select><label>Bio</label><textarea id=e_bio>${esc(m.bio)}</textarea><button class=btn onclick="saveProf()">Save</button>`)}
-async function saveProf(){const b={};['full_name','phone','country','state','city','gender','bio'].forEach(k=>b[k]=$('#e_'+k).value.trim());try{await api('me/update',b);Object.assign(B.me,b);closeSheet();toast('✅ An ajiye');profView()}catch(e){err(e)}}
+async function saveProf(){const b={};['full_name','phone','country','state','city','gender','bio'].forEach(k=>b[k]=$('#e_'+k).value.trim());try{await api('me/update',b);Object.assign(B.me,b);closeSheet();toast('✅ Saved');profView()}catch(e){err(e)}}
 async function policy(){try{const[a,b]=await Promise.all([api('page?k=privacy_policy'),api('page?k=terms')]);sheet(`<h3>Privacy Policy</h3><p style="white-space:pre-wrap;margin:8px 0 16px">${esc(a.text)}</p><h3>Terms</h3><p style="white-space:pre-wrap;margin-top:8px">${esc(b.text)}</p>`)}catch(e){err(e)}}
 
 /* ---------- ADMIN PANEL ---------- */
@@ -172,11 +172,11 @@ async function ovw(){try{const r=await api('admin/overview'),u=r.users,today=r.u
   <div class=rw><b>Requests today: ${today.requests||0}</b> / ${r.free_daily_limit} (free)<div class=bar><i style="width:${pc}%"></i></div><small class=m>Errors today: ${today.errors||0} · New users today: ${today.new_users||0}</small></div>
   <div class=rw><b>Last 14 days</b>${r.usage.map(d=>`<div class=m style="font-size:12px">${d.day}: ${d.requests} req · +${d.new_users} users · ${d.errors} err</div>`).join('')}</div>
   <div class=rw><b>Top ads</b>${r.top_ads.map(a=>`<div class=m style="font-size:12px">#${a.id} ${esc(a.title)}: 👁 ${a.impressions} · 👆 ${a.clicks}</div>`).join('')||'<span class=m>—</span>'}</div>
-  <p class=m style="font-size:12px;margin-top:10px">CPU / quota na Cloudflare: duba dashboard ɗin Cloudflare (Workers → Metrics).</p>`}catch(e){err(e)}}
-function bcast(){$('#ad').innerHTML=`<label>Saƙon broadcast (ana aika wa duk users a guttsura)</label><textarea id=bt></textarea><button class=btn onclick="sendB()">📣 Aika Broadcast</button>`}
-async function sendB(){const t=$('#bt').value.trim();if(!t)return;if(!confirm('Aika wa duka users?'))return;try{await api('admin/broadcast',{text:t});toast('✅ An fara');adminView('admin_log')}catch(e){err(e)}}
+  <p class=m style="font-size:12px;margin-top:10px">CPU and quota: see the Cloudflare dashboard (Workers → Metrics).</p>`}catch(e){err(e)}}
+function bcast(){$('#ad').innerHTML=`<label>Broadcast message (sent to all users in batches)</label><textarea id=bt></textarea><button class=btn onclick="sendB()">📣 Send Broadcast</button>`}
+async function sendB(){const t=$('#bt').value.trim();if(!t)return;if(!confirm('Send to all users?'))return;try{await api('admin/broadcast',{text:t});toast('✅ Started');adminView('admin_log')}catch(e){err(e)}}
 async function tbl(){try{const r=await api(`admin/t/${at}?page=${ap}`);const pk=PKS[at]||'id';
-  const hint=at=='settings'?`<p class=m style="font-size:12px">Keys: app_name, tagline, theme_primary, theme_accent, new_badge_hours, rate_limit_per_hour, rate_limit_gap_seconds, privacy_policy, terms, support_contact, start_message, watch_button, new_video_text, auto_broadcast (1/0), protect_content (1/0), countries (Nigeria,Ghana), default_post_limit_day, default_post_limit_total, channels_enabled (1/0), channel_notify (1/0), channel_text ({type} {app}), view_button</p>`:at=='users'?`<p class=m style="font-size:12px">post_limit_day / post_limit_total: iyakar post na super admin. Fanko = default na settings, 0 = babu iyaka.</p>`:at=='ads'?`<p class=m style="font-size:12px">start_at/end_at: lokacin farawa/ƙarewa (a bar fanko = babu iyaka). is_active: 1=ON, 0=OFF. every_n: ad ɗaya cikin kowane N.</p>`:'';
+  const hint=at=='settings'?`<p class=m style="font-size:12px">Keys: app_name, tagline, theme_primary, theme_accent, new_badge_hours, rate_limit_per_hour, rate_limit_gap_seconds, privacy_policy, terms, support_contact, start_message, watch_button, new_video_text, auto_broadcast (1/0), protect_content (1/0), countries (Nigeria,Ghana), default_post_limit_day, default_post_limit_total, channels_enabled (1/0), channel_notify (1/0), channel_text ({type} {app}), view_button</p>`:at=='users'?`<p class=m style="font-size:12px">post_limit_day / post_limit_total: post limits for super admins. Empty = use the default from settings, 0 = unlimited.</p>`:at=='ads'?`<p class=m style="font-size:12px">start_at / end_at: schedule (leave empty = no limit). is_active: 1 = ON, 0 = OFF. every_n: show one ad per N posts.</p>`:'';
   $('#ad').innerHTML=hint+`<button class=btn onclick="rowEd()">+ Add new</button><div id=rows>${r.rows.map(x=>rowEd(x,1)).join('')}</div><div class=row><button class=ghost onclick="ap=Math.max(0,ap-1);tbl()">‹</button><button class=ghost onclick="ap++;tbl()">›</button></div>`}catch(e){err(e)}}
 function rowEd(x,ret){x=x||{};const pk=PKS[at]||'id',id='r'+Math.random().toString(36).slice(2,8);
   const h=`<div class=rw id=${id}>${TC[at].map(c=>{const v=x[c]??'';let f;
@@ -187,8 +187,8 @@ function rowEd(x,ret){x=x||{};const pk=PKS[at]||'id',id='r'+Math.random().toStri
     return `<label>${c}</label>${f}`}).join('')}<div class=row><button class=btn style="flex:1;margin:0" onclick="saveRow('${id}')">💾 Save</button>${at=='applications'?`<button class=ghost onclick="appr(${x.id},1)">✅</button><button class=ghost onclick="appr(${x.id},0)">❌</button>`:''}${x[pk]!==undefined?`<button class=ghost onclick="delRow('${esc(x[pk])}')">🗑</button>`:''}</div></div>`;
   if(ret)return h;$('#rows').insertAdjacentHTML('afterbegin',h)}
 async function saveRow(id){const b={};document.querySelectorAll(`#${id} [data-c]`).forEach(e=>{let v=e.value;if(e.dataset.t)v=v?Math.floor(new Date(v).getTime()/1000):null;else if(v==='')v=null;b[e.dataset.c]=v});
-  if(!b[PKS[at]||'id'])delete b[PKS[at]||'id'];try{await api('admin/t/'+at,b);toast('✅ An ajiye');tbl()}catch(e){err(e)}}
-async function delRow(k){if(!confirm('Goge?'))return;try{await api('admin/t/'+at,{_del:k});tbl()}catch(e){err(e)}}
-async function appr(id,ok){try{await api('admin/approve',{id,ok});toast(ok?'✅ An amince':'❌ An ƙi');tbl()}catch(e){err(e)}}
+  if(!b[PKS[at]||'id'])delete b[PKS[at]||'id'];try{await api('admin/t/'+at,b);toast('✅ Saved');tbl()}catch(e){err(e)}}
+async function delRow(k){if(!confirm('Delete?'))return;try{await api('admin/t/'+at,{_del:k});tbl()}catch(e){err(e)}}
+async function appr(id,ok){try{await api('admin/approve',{id,ok});toast(ok?'✅ Approved':'❌ Rejected');tbl()}catch(e){err(e)}}
 boot();
 </script></body></html>
