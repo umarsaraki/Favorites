@@ -1,0 +1,20 @@
+name = "favorite"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+keep_vars = true               # variables na dashboard ba za a share su ba idan an yi deploy
+
+[assets]
+directory = "./public"         # index.html (Mini App) yana nan
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/webhook", "/setup"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "favorite"
+database_id = "5a4b5bec-9dc6-4357-97bc-2786d7db0380"
+
+[triggers]
+crons = ["* * * * *"]          # broadcast a guttsura
+
+# Variables (BOT_TOKEN, WEBHOOK_SECRET, ADMIN_USERNAME, BOT_USERNAME, APP_SHORT_NAME)
+# ana saka su a Cloudflare dashboard, ba anan ba.
