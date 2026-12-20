@@ -119,7 +119,7 @@ async function api(req, env, ctx, p, q) {
       EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=?1 AND f.following_id=p.author_id) following
       FROM posts p JOIN users u ON u.tg_id=p.author_id WHERE ${w} ORDER BY ${o} LIMIT ${L} OFFSET ${pg * L}`).bind(me.tg_id).all()).results;
     const items = rows.map(r => {
-      const hide = r.is_private && r.author_id !== me.tg_id && !admin; // private: bayanan mai post a ɓoye
+      const hide = r.is_private && r.author_id !== me.tg_id && !admin; // private: hide the poster's details
       const o = { ...r, is_new: r.created_at > t - nh, private: !!r.is_private };
       if (hide) { o.username = null; o.state = null; o.city = null; o.extra = null; o.photo = null; o.full_name = 'Private'; o.author_id = null; }
       return o;
@@ -135,7 +135,7 @@ async function api(req, env, ctx, p, q) {
       D.prepare('INSERT INTO ad_stats(ad_id,day,clicks) VALUES(?,?,1) ON CONFLICT(ad_id,day) DO UPDATE SET clicks=clicks+1').bind(B.id, day())]));
     return J({ link: a?.link || null });
   }
-  // "Watch Now": bot yana aika video kai tsaye zuwa chat ɗin user (babu token a bayyane, babu iyakar girma)
+  // "Watch Now": the bot sends the video straight to the user's chat (no token exposed, no size limit)
   if (p === '/api/watch' && post) {
     const x = await D.prepare('SELECT * FROM posts WHERE id=? AND is_deleted=0').bind(B.id).first();
     if (!x) return J({ error: 'gone' }, 404);
@@ -184,16 +184,16 @@ async function api(req, env, ctx, p, q) {
     return J({ ok: 1 });
   }
   if (p === '/api/apply' && post) {
-    if (me.role !== 'user') return J({ error: 'member' }, 409); // member ne tuni
+    if (me.role !== 'user') return J({ error: 'member' }, 409); // already a member
     const open = await D.prepare("SELECT id FROM applications WHERE user_id=? AND status='pending'").bind(me.tg_id).first();
-    if (open) return J({ error: 'pending' }, 409); // pending: ba za a sake cikawa ba
+    if (open) return J({ error: 'pending' }, 409); // pending: cannot re-apply
     await D.prepare('INSERT INTO applications(user_id,full_name,tg_username,phone,country,state,city,gender,photo,about,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
       .bind(me.tg_id, B.full_name, B.tg_username, B.phone, B.country, B.state, B.city, B.gender, B.photo || me.photo, B.about || '', B.reason).run();
     return J({ ok: 1 });
   }
   if (p === '/api/apply/status') return J({ status: (await D.prepare('SELECT status FROM applications WHERE user_id=? ORDER BY id DESC LIMIT 1').bind(me.tg_id).first())?.status || null });
 
-  // ---------- ADMIN (kai kaɗai) ----------
+  // ---------- ADMIN (main admin only) ----------
   if (p.startsWith('/api/admin/')) {
     if (!admin) return J({ error: 'forbidden' }, 403);
     const a = p.slice(11);
@@ -212,7 +212,7 @@ async function api(req, env, ctx, p, q) {
       const st2 = [D.prepare('UPDATE applications SET status=? WHERE id=?').bind(st, B.id)];
       if (B.ok) st2.push(D.prepare("UPDATE users SET role='super_admin',full_name=?,phone=?,country=?,state=?,city=?,gender=? WHERE tg_id=? AND role!='admin'").bind(x.full_name, x.phone, x.country, x.state, x.city, x.gender, x.user_id));
       await D.batch(st2);
-      ctx.waitUntil(tg(env, 'sendMessage', { chat_id: x.user_id, text: B.ok ? '✅ An amince da kai a matsayin Member. Yanzu kana iya post.' : '❌ An ƙi amincewa da application ɗinka.' }));
+      ctx.waitUntil(tg(env, 'sendMessage', { chat_id: x.user_id, text: B.ok ? '✅ You have been approved as a Member. You can now post.' : '❌ Your application was not approved.' }));
       return J({ ok: 1 });
     }
     if (a === 'broadcast') {
@@ -246,27 +246,27 @@ async function onUpdate(u, env) {
   if (me.is_banned) return;
   const btn = { inline_keyboard: [[{ text: S.watch_button || '▶️ Open ' + S.app_name, web_app: { url: appUrl(env, S) } }]] };
   if ((m.text || '').startsWith('/start')) {
-    return tg(env, 'sendMessage', { chat_id: m.chat.id, text: S.start_message || `Barka da zuwa ${S.app_name}!`, reply_markup: btn });
+    return tg(env, 'sendMessage', { chat_id: m.chat.id, text: S.start_message || `Welcome to ${S.app_name}!`, reply_markup: btn });
   }
-  // admin / super admin: aika video ko hoto = post
+  // admin / super admin: sending a video or photo = post
   if (['admin', 'super_admin'].includes(me.role) && (m.video || m.photo)) {
     const type = m.video ? 'video' : 'photo', f = m.video ? m.video.file_id : m.photo[m.photo.length - 1].file_id;
     const cap = m.caption || '', avail = /#available/i.test(cap) ? 1 : 0;
     const qm = await quotaMsg(env, me, S); if (qm) return tg(env, 'sendMessage', { chat_id: m.chat.id, text: qm });
     const r = await env.DB.prepare('INSERT INTO posts(author_id,type,file_id,thumb_id,caption,duration,is_available) VALUES(?,?,?,?,?,?,?)')
       .bind(me.tg_id, type, f, m.video?.thumbnail?.file_id || null, cap.replace(/#available/gi, '').trim(), m.video?.duration || null, avail).run();
-    if (S.auto_broadcast === '1') await env.DB.prepare('INSERT INTO broadcasts(text,post_id) VALUES(?,?)').bind(S.new_video_text || '🔥 Sabon video yana nan!', r.meta.last_row_id).run();
+    if (S.auto_broadcast === '1') await env.DB.prepare('INSERT INTO broadcasts(text,post_id) VALUES(?,?)').bind(S.new_video_text || '🔥 New video is out!', r.meta.last_row_id).run();
     if (S.channel_notify !== '0') await env.DB.prepare("INSERT INTO broadcasts(text,post_id,target) VALUES(?,?,'channels')").bind(chText(S, type), r.meta.last_row_id).run();
-    return tg(env, 'sendMessage', { chat_id: m.chat.id, text: `✅ An post (#${r.meta.last_row_id})` + (avail ? ' • Available' : '') });
+    return tg(env, 'sendMessage', { chat_id: m.chat.id, text: `✅ Posted (#${r.meta.last_row_id})` + (avail ? ' • Available' : '') });
   }
 }
 
-// ---------- DATABASE: tables suna ƙirƙiruwa da kansu (idempotent) ----------
-// Ƙara table/column: ƙara a SCHEMA (ko ALTERS) sannan ƙara SCHEMA_V da 1. Ba sai ka gudanar da komai da hannu ba.
+// ---------- DATABASE: tables are created automatically (idempotent) ----------
+// To add a table/column: add it to SCHEMA (or ALTERS), then bump SCHEMA_V by 1. No manual steps.
 const SCHEMA_V = '2';
 const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS settings (\n  key TEXT PRIMARY KEY,\n  value TEXT\n)",
-  "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('app_name','Favorite'),\n ('tagline','Connect • Discover • Enjoy'),\n ('theme_primary','#7B2FF7'),\n ('theme_accent','#FFC93C'),\n ('new_badge_hours','24'),\n ('rate_limit_per_hour','100'),\n ('rate_limit_gap_seconds','1'),\n ('privacy_policy','Rubuta privacy policy anan daga admin panel.'),\n ('terms','Rubuta terms anan daga admin panel.'),\n ('support_contact','')",
+  "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('app_name','Favorite'),\n ('tagline','Connect • Discover • Enjoy'),\n ('theme_primary','#7B2FF7'),\n ('theme_accent','#FFC93C'),\n ('new_badge_hours','24'),\n ('rate_limit_per_hour','100'),\n ('rate_limit_gap_seconds','1'),\n ('privacy_policy','Write your privacy policy here from the admin panel.'),\n ('terms','Write your terms here from the admin panel.'),\n ('support_contact','')",
   "CREATE TABLE IF NOT EXISTS nav_items (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  key TEXT UNIQUE,           \n  label TEXT NOT NULL,\n  icon TEXT,\n  sort_order INTEGER DEFAULT 0,\n  is_active INTEGER DEFAULT 1\n)",
   "INSERT OR IGNORE INTO nav_items (key,label,icon,sort_order) VALUES\n ('home','Home','home',1),('new','New','play',2),('available','Available','users',3),\n ('bcmb','BC MB','user-plus',4),('profile','Profile','user',5)",
   "CREATE TABLE IF NOT EXISTS users (\n  tg_id INTEGER PRIMARY KEY,\n  username TEXT,\n  full_name TEXT,\n  phone TEXT,\n  country TEXT,              \n  state TEXT,\n  city TEXT,\n  gender TEXT,\n  photo TEXT,\n  bio TEXT,\n  extra TEXT,                \n  role TEXT DEFAULT 'user',\n  is_private INTEGER DEFAULT 0,\n  is_banned INTEGER DEFAULT 0,\n  is_verified INTEGER DEFAULT 0,\n  post_limit_day INTEGER,    \n  post_limit_total INTEGER,\n  created_at INTEGER DEFAULT (strftime('%s','now')),\n  last_seen INTEGER\n)",
@@ -290,13 +290,13 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS broadcasts (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  text TEXT, post_id INTEGER, cursor INTEGER DEFAULT 0,\n  target TEXT DEFAULT 'users',  \n  sent INTEGER DEFAULT 0, failed INTEGER DEFAULT 0,\n  status TEXT DEFAULT 'running', \n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
   "CREATE TABLE IF NOT EXISTS admin_log (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  admin_id INTEGER, action TEXT, detail TEXT,\n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
   "CREATE TABLE IF NOT EXISTS channels (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  chat_id INTEGER UNIQUE, title TEXT, username TEXT, owner_id INTEGER,\n  is_active INTEGER DEFAULT 1,\n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
-  "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('default_post_limit_day','10'),\n ('default_post_limit_total','200'),\n ('channels_enabled','1'),\n ('channel_notify','1'),\n ('channel_text','🔥 Sabon {type} a {app}')"
+  "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('default_post_limit_day','10'),\n ('default_post_limit_total','200'),\n ('channels_enabled','1'),\n ('channel_notify','1'),\n ('channel_text','🔥 New {type} on {app}')"
 ];
 const ALTERS = [
   "ALTER TABLE users ADD COLUMN post_limit_day INTEGER",
   "ALTER TABLE users ADD COLUMN post_limit_total INTEGER",
   "ALTER TABLE broadcasts ADD COLUMN target TEXT DEFAULT 'users'"
-]; // don database na tsoho; idan column yana nan, ana yin watsi
+]; // for existing databases; ignored if the column already exists
 let READY = null;
 const ready = env => READY ||= migrate(env).catch(e => { READY = null; throw e; });
 async function migrate(env) {
@@ -306,42 +306,42 @@ async function migrate(env) {
   await env.DB.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('schema_v',?)").bind(SCHEMA_V).run();
 }
 
-// ---------- quota (iyakar post na super admin) ----------
+// ---------- quota (post limits for super admins) ----------
 async function quotaInfo(env, me, S) {
   if (me.role === 'admin') return null;
-  const t = now(), d0 = t - (t % 86400); // rana ta UTC
+  const t = now(), d0 = t - (t % 86400); // UTC day
   const r = await env.DB.prepare('SELECT COALESCE(SUM(created_at>=?1),0) d, COALESCE(SUM(is_deleted=0),0) t FROM posts WHERE author_id=?2').bind(d0, me.tg_id).first();
-  // post_limit_* a user: fanko = default na settings, 0 = babu iyaka
+  // post_limit_* on user: empty = default from settings, 0 = unlimited
   return { d: r.d, t: r.t, ld: me.post_limit_day ?? (+S.default_post_limit_day || 0), lt: me.post_limit_total ?? (+S.default_post_limit_total || 0) };
 }
 async function quotaMsg(env, me, S) {
   const q = await quotaInfo(env, me, S); if (!q) return null;
-  if (q.ld > 0 && q.d >= q.ld) return `⛔ Ka kai iyakar post ɗinka na yau (${q.d}/${q.ld}). Gwada gobe.`;
-  if (q.lt > 0 && q.t >= q.lt) return `⛔ Ka kai jimillar iyakar post ɗinka (${q.t}/${q.lt}). Tuntuɓi admin.`;
+  if (q.ld > 0 && q.d >= q.ld) return `⛔ You've reached your daily post limit (${q.d}/${q.ld}). Try again tomorrow.`;
+  if (q.lt > 0 && q.t >= q.lt) return `⛔ You've reached your total post limit (${q.t}/${q.lt}). Contact the admin.`;
   return null;
 }
 
 // ---------- channels ----------
-const appUrl = (env, S) => env.APP_URL || S.app_url || ''; // APP_URL a bar fanko: ana ɗaukarsa daga /setup
+const appUrl = (env, S) => env.APP_URL || S.app_url || ''; // leave APP_URL empty: it is taken from /setup
 const deepLink = (env, id) => env.APP_SHORT_NAME
   ? `https://t.me/${env.BOT_USERNAME}/${env.APP_SHORT_NAME}?startapp=p${id}`
   : `https://t.me/${env.BOT_USERNAME}?startapp=p${id}`;
-const chText = (S, type) => (S.channel_text || '🔥 Sabon {type} a {app}').replace('{type}', type).replace('{app}', S.app_name || '');
+const chText = (S, type) => (S.channel_text || '🔥 New {type} on {app}').replace('{type}', type).replace('{app}', S.app_name || '');
 
-async function onChannel(c, env) { // bot an ƙara / cire shi a channel
+async function onChannel(c, env) { // bot added to / removed from a channel
   if (c.chat.type !== 'channel') return;
   const n = c.new_chat_member, S = await settings(env);
   if (n.status === 'administrator' && n.can_post_messages !== false) {
     if (S.channels_enabled === '0') return;
     await env.DB.prepare(`INSERT INTO channels(chat_id,title,username,owner_id,is_active) VALUES(?1,?2,?3,?4,1)
       ON CONFLICT(chat_id) DO UPDATE SET title=?2,username=?3,is_active=1`).bind(c.chat.id, c.chat.title, c.chat.username || null, c.from.id).run();
-    await tg(env, 'sendMessage', { chat_id: c.from.id, text: `✅ An haɗa channel ɗin "${c.chat.title}". Za a rika sanar da sabbin posts a ciki.` }).catch(() => {});
+    await tg(env, 'sendMessage', { chat_id: c.from.id, text: `✅ Channel "${c.chat.title}" connected. New posts will be announced there.` }).catch(() => {});
   } else {
     await env.DB.prepare('UPDATE channels SET is_active=0 WHERE chat_id=?').bind(c.chat.id).run();
   }
 }
 
-// Sanarwa a channels (a guttsura): saƙo kawai + maɓalli. Ba a saka video/hoto a channel ba.
+// Channel announcements (in batches): text + button only. No video/photo is posted in the channel.
 async function channelJob(env) {
   const b = await env.DB.prepare("SELECT * FROM broadcasts WHERE status='running' AND target='channels' ORDER BY id LIMIT 1").first();
   if (!b) return;
@@ -364,11 +364,11 @@ async function channelJob(env) {
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url), p = url.pathname;
-    if (p === '/setup') { // buɗe sau ɗaya: /setup?key=WEBHOOK_SECRET  -> yana saita webhook da tables
+    if (p === '/setup') { // open once: /setup?key=WEBHOOK_SECRET -> sets up the webhook and tables
       if (url.searchParams.get('key') !== env.WEBHOOK_SECRET) return new Response('forbidden', { status: 403 });
       await ready(env);
       const miss = ['BOT_TOKEN', 'WEBHOOK_SECRET', 'ADMIN_USERNAME', 'BOT_USERNAME'].filter(k => !env[k]);
-      if (miss.length) return new Response('Variables babu: ' + miss.join(', '));
+      if (miss.length) return new Response('Missing variables: ' + miss.join(', '));
       await env.DB.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('app_url',?)").bind(url.origin).run(); SC.t = 0;
       const r = await tg(env, 'setWebhook', { url: url.origin + '/webhook', secret_token: env.WEBHOOK_SECRET, allowed_updates: ['message', 'my_chat_member'] });
       return new Response('DB ready\n' + await r.text());
@@ -384,7 +384,7 @@ export default {
     catch (e) { ctx.waitUntil(bump(env, 'errors')); return J({ error: 'server' }, 500); }
   },
 
-  // Cron kowane minti: broadcast a guttsura (kauce wa iyakar Telegram da subrequests)
+  // Cron every minute: broadcast in batches (respects Telegram and subrequest limits)
   async scheduled(e, env, ctx) {
     await ready(env);
     ctx.waitUntil(channelJob(env));
@@ -399,7 +399,7 @@ export default {
     let sent = 0, fail = 0, cur = b.cursor;
     for (const x of us) {
       const r = await tg(env, 'sendMessage', { chat_id: x.tg_id, text, reply_markup: kb });
-      if (r.status === 429) break; // za a ci gaba a run na gaba
+      if (r.status === 429) break; // continue on the next run
       r.ok ? sent++ : fail++; cur = x.tg_id;
     }
     await env.DB.prepare('UPDATE broadcasts SET cursor=?,sent=sent+?,failed=failed+? WHERE id=?').bind(cur, sent, fail, b.id).run();
