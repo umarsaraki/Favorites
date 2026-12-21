@@ -1,3 +1,4 @@
+
 name = "favorites"             # must match the Worker name in Cloudflare
 main = "worker.js"
 compatibility_date = "2026-01-01"
@@ -20,6 +21,7 @@ crons = ["* * * * *"]          # broadcasts are sent in batches
 # are set in the Cloudflare dashboard, not here.
 
 # Videos uploaded inside the app (any size) are stored in R2.
+# No bucket_name on purpose: Cloudflare creates the bucket automatically on the first deploy.
 [[r2_buckets]]
 binding = "VIDEOS"
-bucket_name = "favorites"  # <-- WANNAN KAWAI NAYI ƘARAWAR
+bucket_name = "favorites"
