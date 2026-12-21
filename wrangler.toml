@@ -6,7 +6,7 @@ keep_vars = true               # dashboard variables are kept when you deploy
 [assets]
 directory = "./public"         # the Mini App (index.html) lives here
 binding = "ASSETS"
-run_worker_first = ["/api/*", "/webhook", "/setup"]
+run_worker_first = ["/api/*", "/webhook", "/setup", "/m/*", "/t/*"]
 
 [[d1_databases]]
 binding = "DB"
