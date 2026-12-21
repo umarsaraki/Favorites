@@ -20,6 +20,6 @@ crons = ["* * * * *"]          # broadcasts are sent in batches
 # are set in the Cloudflare dashboard, not here.
 
 # Videos uploaded inside the app (any size) are stored in R2.
-# No bucket_name on purpose: Cloudflare creates the bucket automatically on the first deploy.
 [[r2_buckets]]
 binding = "VIDEOS"
+bucket_name = "Favorites"  # <-- WANNAN KAWAI NAYI ƘARAWAR
