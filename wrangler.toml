@@ -22,4 +22,4 @@ crons = ["* * * * *"]          # broadcasts are sent in batches
 # Videos uploaded inside the app (any size) are stored in R2.
 [[r2_buckets]]
 binding = "VIDEOS"
-bucket_name = "Favorites"  # <-- WANNAN KAWAI NAYI ƘARAWAR
+bucket_name = "favorites"  # <-- WANNAN KAWAI NAYI ƘARAWAR
