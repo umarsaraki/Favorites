@@ -103,28 +103,34 @@ async function api(req, env, ctx, p, q) {
       D.prepare('SELECT id,page,image,link FROM banners WHERE is_active=1 ORDER BY sort_order'),
       D.prepare('SELECT * FROM form_fields WHERE is_active=1 ORDER BY sort_order')]);
     const { privacy_policy, terms, ...pub } = S;
-    return J({ settings: pub, nav: nav.results, banners: ban.results, fields: f.results, me, quota: me.role === 'super_admin' ? await quotaInfo(env, me, S) : null });
+    return J({ settings: pub, nav: nav.results, banners: ban.results, fields: f.results, me, bot: env.BOT_USERNAME, quota: me.role === 'super_admin' ? await quotaInfo(env, me, S) : null });
   }
   if (p === '/api/page') return J({ text: ['privacy_policy', 'terms'].includes(q.get('k')) ? S[q.get('k')] : '' });
 
   if (p === '/api/feed') {
-    const tab = q.get('tab') || 'home', pg = Math.max(0, +q.get('page') || 0), L = 12;
+    const tab = q.get('tab') || 'home', pg = Math.max(0, +q.get('page') || 0), L = Math.min(+q.get('limit') || 12, 24);
     const seed = ((+q.get('seed') || 7) * 2 + 1) % 10007, nh = (+S.new_badge_hours || 24) * 3600;
     let w = 'p.is_deleted=0 AND u.is_banned=0', o = `(p.id*${seed})%10007`;
     if (tab === 'new') { w += ` AND p.created_at>${t - nh}`; o = 'p.created_at DESC'; }
     if (tab === 'available') w += ' AND p.is_available=1';
+    if (tab === 'latest') o = 'p.created_at DESC';
+    if (tab === 'popular') o = 'p.views DESC, p.id DESC';
+    const args = [me.tg_id];
+    if (q.get('country')) w += ` AND u.country=?${args.push(q.get('country'))}`;
+    if (q.get('gender')) w += ` AND u.gender=?${args.push(q.get('gender'))}`;
+    if (q.get('s')) { const n = args.push('%' + q.get('s').slice(0, 40) + '%'); w += ` AND (p.caption LIKE ?${n} OR u.full_name LIKE ?${n} OR u.username LIKE ?${n} OR u.city LIKE ?${n} OR u.country LIKE ?${n})`; }
     const rows = (await D.prepare(`SELECT p.id,p.author_id,p.type,p.caption,p.duration,p.views,p.likes_count,p.comments_count,p.shares_count,p.created_at,
-      u.full_name,u.username,u.photo,u.country,u.state,u.city,u.gender,u.is_private,u.is_verified,u.extra,
+      u.full_name,u.username,u.photo,u.country,u.state,u.city,u.gender,u.is_private,u.is_verified,u.extra,u.role,u.age,
       EXISTS(SELECT 1 FROM likes l WHERE l.post_id=p.id AND l.user_id=?1) liked,
       EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=?1 AND f.following_id=p.author_id) following
-      FROM posts p JOIN users u ON u.tg_id=p.author_id WHERE ${w} ORDER BY ${o} LIMIT ${L} OFFSET ${pg * L}`).bind(me.tg_id).all()).results;
+      FROM posts p JOIN users u ON u.tg_id=p.author_id WHERE ${w} ORDER BY ${o} LIMIT ${L} OFFSET ${pg * L}`).bind(...args).all()).results;
     const items = rows.map(r => {
       const hide = r.is_private && r.author_id !== me.tg_id && !admin; // private: hide the poster's details
       const o = { ...r, is_new: r.created_at > t - nh, private: !!r.is_private };
       if (hide) { o.username = null; o.state = null; o.city = null; o.extra = null; o.photo = null; o.full_name = 'Private'; o.author_id = null; }
       return o;
     });
-    const ads = await pickAds(env, ctx, 'feed', 2);
+    const ads = q.get('limit') ? [] : await pickAds(env, ctx, 'feed', 2);
     if (ads.length) { let n = ads[0].every_n || 4, i = n, k = 0; while (i <= items.length && k < ads.length) { items.splice(i, 0, { ad: ads[k++] }); i += n + 1; } }
     return J({ items, next: rows.length === L ? pg + 1 : null });
   }
@@ -168,17 +174,19 @@ async function api(req, env, ctx, p, q) {
   }
   if (p === '/api/user') { // duba profile (private = an hana)
     const id = +q.get('id') || me.tg_id;
-    const u = await D.prepare('SELECT tg_id,username,full_name,photo,country,state,city,gender,bio,extra,role,is_private,is_verified FROM users WHERE tg_id=?').bind(id).first();
+    const u = await D.prepare('SELECT tg_id,username,full_name,photo,country,state,city,gender,bio,extra,role,is_private,is_verified,age,created_at FROM users WHERE tg_id=?').bind(id).first();
     if (!u) return J({ error: 'none' }, 404);
     if (u.is_private && id !== me.tg_id && !admin) return J({ error: 'private' }, 403);
-    const [a, b, c, d] = await D.batch([
+    const [a, b, c, d, e] = await D.batch([
       D.prepare('SELECT COUNT(*) n FROM follows WHERE following_id=?').bind(id), D.prepare('SELECT COUNT(*) n FROM posts WHERE author_id=? AND is_deleted=0').bind(id),
       D.prepare('SELECT COUNT(*) n FROM follows WHERE follower_id=? AND following_id=?').bind(me.tg_id, id),
-      D.prepare('SELECT id,type,caption,views,likes_count,comments_count,created_at FROM posts WHERE author_id=? AND is_deleted=0 ORDER BY id DESC LIMIT 30').bind(id)]);
-    return J({ user: u, followers: a.results[0].n, posts_count: b.results[0].n, following: !!c.results[0].n, posts: d.results });
+      D.prepare('SELECT id,type,caption,views,likes_count,comments_count,created_at FROM posts WHERE author_id=? AND is_deleted=0 ORDER BY id DESC LIMIT 30').bind(id),
+      D.prepare('SELECT (SELECT COUNT(*) FROM likes WHERE user_id=?1)+(SELECT COUNT(*) FROM comments WHERE user_id=?1) n').bind(id)]);
+    return J({ user: u, followers: a.results[0].n, posts_count: b.results[0].n, following: !!c.results[0].n, posts: d.results, activity: e.results[0].n });
   }
   if (p === '/api/me/update' && post) {
-    const ok = ['full_name', 'phone', 'country', 'state', 'city', 'gender', 'bio', 'extra', 'is_private'];
+    const ok = ['full_name', 'phone', 'country', 'state', 'city', 'gender', 'bio', 'extra', 'is_private', 'age', 'photo'];
+    if (B.photo && !/^\/m\/[a-f0-9]+$/.test(B.photo)) delete B.photo;
     const k = Object.keys(B).filter(x => ok.includes(x)); if (!k.length) return J({ ok: 1 });
     await D.prepare(`UPDATE users SET ${k.map(x => x + '=?').join(',')} WHERE tg_id=?`).bind(...k.map(x => (x === 'extra' ? JSON.stringify(B[x]) : B[x] ?? null)), me.tg_id).run();
     return J({ ok: 1 });
@@ -188,10 +196,39 @@ async function api(req, env, ctx, p, q) {
     const open = await D.prepare("SELECT id FROM applications WHERE user_id=? AND status='pending'").bind(me.tg_id).first();
     if (open) return J({ error: 'pending' }, 409); // pending: cannot re-apply
     await D.prepare('INSERT INTO applications(user_id,full_name,tg_username,phone,country,state,city,gender,photo,about,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-      .bind(me.tg_id, B.full_name, B.tg_username, B.phone, B.country, B.state, B.city, B.gender, B.photo || me.photo, B.about || '', B.reason).run();
+      .bind(me.tg_id, B.full_name, B.tg_username, B.phone, B.country, B.state, B.city, B.gender, (/^\/m\/[a-f0-9]+$/.test(B.photo || '') ? B.photo : me.photo), B.about || '', B.reason).run();
     return J({ ok: 1 });
   }
   if (p === '/api/apply/status') return J({ status: (await D.prepare('SELECT status FROM applications WHERE user_id=? ORDER BY id DESC LIMIT 1').bind(me.tg_id).first())?.status || null });
+
+  // image upload (compressed in the browser, stored in D1, served from /m/<id>)
+  if (p === '/api/upload' && post) {
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(B.data || '');
+    if (!m || m[2].length > 1.5e6) return J({ error: 'bad' }, 400);
+    if (B.kind !== 'avatar' && !admin) return J({ error: 'forbidden' }, 403); // banners/ads: main admin only
+    const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+    await D.prepare('INSERT INTO media(id,mime,data,owner_id) VALUES(?,?,?,?)').bind(id, m[1], m[2], me.tg_id).run();
+    return J({ url: '/m/' + id });
+  }
+  const poster = ['admin', 'super_admin'].includes(me.role);
+  if (p === '/api/post/photo' && post) { // photo post straight from the app
+    if (!poster) return J({ error: 'forbidden' }, 403);
+    const qm = await quotaMsg(env, me, S); if (qm) return J({ error: 'limit', msg: qm }, 403);
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(B.data || ''); if (!m) return J({ error: 'bad' }, 400);
+    const fd = new FormData(); fd.append('chat_id', String(me.tg_id)); fd.append('caption', '✅ Photo posted');
+    fd.append('photo', new Blob([Uint8Array.from(atob(m[2]), c => c.charCodeAt(0))], { type: m[1] }), 'photo.jpg');
+    const r = await (await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`, { method: 'POST', body: fd })).json();
+    if (!r.ok) return J({ error: 'tg' }, 502);
+    const f = r.result.photo[r.result.photo.length - 1].file_id;
+    return J(await createPost(env, me, S, { type: 'photo', file_id: f, thumb_id: f, caption: B.caption, is_available: B.is_available }));
+  }
+  if (p === '/api/draft' && post) { // videos of any size are sent in the bot chat; this sets their caption
+    if (!poster) return J({ error: 'forbidden' }, 403);
+    const qm = await quotaMsg(env, me, S); if (qm) return J({ error: 'limit', msg: qm }, 403);
+    await D.prepare('INSERT OR REPLACE INTO drafts(user_id,caption,is_available,expires_at) VALUES(?,?,?,?)').bind(me.tg_id, String(B.caption || '').slice(0, 500), B.is_available ? 1 : 0, t + 1800).run();
+    ctx.waitUntil(tg(env, 'sendMessage', { chat_id: me.tg_id, text: '🎬 Send your video(s) now, any size. They will be posted with your caption. Send /done when finished.' }));
+    return J({ ok: 1 });
+  }
 
   // ---------- ADMIN (main admin only) ----------
   if (p.startsWith('/api/admin/')) {
@@ -210,7 +247,7 @@ async function api(req, env, ctx, p, q) {
       const x = await D.prepare('SELECT * FROM applications WHERE id=?').bind(B.id).first(); if (!x) return J({ error: 'none' }, 404);
       const st = B.ok ? 'approved' : 'rejected';
       const st2 = [D.prepare('UPDATE applications SET status=? WHERE id=?').bind(st, B.id)];
-      if (B.ok) st2.push(D.prepare("UPDATE users SET role='super_admin',full_name=?,phone=?,country=?,state=?,city=?,gender=? WHERE tg_id=? AND role!='admin'").bind(x.full_name, x.phone, x.country, x.state, x.city, x.gender, x.user_id));
+      if (B.ok) st2.push(D.prepare("UPDATE users SET role='super_admin',full_name=?,phone=?,country=?,state=?,city=?,gender=?,photo=COALESCE(?,photo) WHERE tg_id=? AND role!='admin'").bind(x.full_name, x.phone, x.country, x.state, x.city, x.gender, x.photo, x.user_id));
       await D.batch(st2);
       ctx.waitUntil(tg(env, 'sendMessage', { chat_id: x.user_id, text: B.ok ? '✅ You have been approved as a Member. You can now post.' : '❌ Your application was not approved.' }));
       return J({ ok: 1 });
@@ -245,16 +282,18 @@ async function onUpdate(u, env) {
   const me = await getUser(env, dummyCtx, m.from);
   if (me.is_banned) return;
   const btn = { inline_keyboard: [[{ text: S.watch_button || '▶️ Open ' + S.app_name, web_app: { url: appUrl(env, S) } }]] };
+  if (m.text === '/done') { await env.DB.prepare('DELETE FROM drafts WHERE user_id=?').bind(me.tg_id).run(); return tg(env, 'sendMessage', { chat_id: m.chat.id, text: '✅ Done.' }); }
   if ((m.text || '').startsWith('/start')) {
     return tg(env, 'sendMessage', { chat_id: m.chat.id, text: S.start_message || `Welcome to ${S.app_name}!`, reply_markup: btn });
   }
   // admin / super admin: sending a video or photo = post
   if (['admin', 'super_admin'].includes(me.role) && (m.video || m.photo)) {
     const type = m.video ? 'video' : 'photo', f = m.video ? m.video.file_id : m.photo[m.photo.length - 1].file_id;
-    const cap = m.caption || '', avail = /#available/i.test(cap) ? 1 : 0;
+    const dr = await env.DB.prepare('SELECT * FROM drafts WHERE user_id=? AND expires_at>?').bind(me.tg_id, now()).first();
+    const cap = m.caption || (dr?.caption ?? ''), avail = (/#available/i.test(cap) || dr?.is_available) ? 1 : 0;
     const qm = await quotaMsg(env, me, S); if (qm) return tg(env, 'sendMessage', { chat_id: m.chat.id, text: qm });
     const r = await env.DB.prepare('INSERT INTO posts(author_id,type,file_id,thumb_id,caption,duration,is_available) VALUES(?,?,?,?,?,?,?)')
-      .bind(me.tg_id, type, f, m.video?.thumbnail?.file_id || null, cap.replace(/#available/gi, '').trim(), m.video?.duration || null, avail).run();
+      .bind(me.tg_id, type, f, m.video?.thumbnail?.file_id || (m.photo ? f : null), cap.replace(/#available/gi, '').trim(), m.video?.duration || null, avail).run();
     if (S.auto_broadcast === '1') await env.DB.prepare('INSERT INTO broadcasts(text,post_id) VALUES(?,?)').bind(S.new_video_text || '🔥 New video is out!', r.meta.last_row_id).run();
     if (S.channel_notify !== '0') await env.DB.prepare("INSERT INTO broadcasts(text,post_id,target) VALUES(?,?,'channels')").bind(chText(S, type), r.meta.last_row_id).run();
     return tg(env, 'sendMessage', { chat_id: m.chat.id, text: `✅ Posted (#${r.meta.last_row_id})` + (avail ? ' • Available' : '') });
@@ -263,7 +302,7 @@ async function onUpdate(u, env) {
 
 // ---------- DATABASE: tables are created automatically (idempotent) ----------
 // To add a table/column: add it to SCHEMA (or ALTERS), then bump SCHEMA_V by 1. No manual steps.
-const SCHEMA_V = '2';
+const SCHEMA_V = '3';
 const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS settings (\n  key TEXT PRIMARY KEY,\n  value TEXT\n)",
   "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('app_name','Favorite'),\n ('tagline','Connect • Discover • Enjoy'),\n ('theme_primary','#7B2FF7'),\n ('theme_accent','#FFC93C'),\n ('new_badge_hours','24'),\n ('rate_limit_per_hour','100'),\n ('rate_limit_gap_seconds','1'),\n ('privacy_policy','Write your privacy policy here from the admin panel.'),\n ('terms','Write your terms here from the admin panel.'),\n ('support_contact','')",
@@ -290,12 +329,15 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS broadcasts (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  text TEXT, post_id INTEGER, cursor INTEGER DEFAULT 0,\n  target TEXT DEFAULT 'users',  \n  sent INTEGER DEFAULT 0, failed INTEGER DEFAULT 0,\n  status TEXT DEFAULT 'running', \n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
   "CREATE TABLE IF NOT EXISTS admin_log (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  admin_id INTEGER, action TEXT, detail TEXT,\n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
   "CREATE TABLE IF NOT EXISTS channels (\n  id INTEGER PRIMARY KEY AUTOINCREMENT,\n  chat_id INTEGER UNIQUE, title TEXT, username TEXT, owner_id INTEGER,\n  is_active INTEGER DEFAULT 1,\n  created_at INTEGER DEFAULT (strftime('%s','now'))\n)",
-  "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('default_post_limit_day','10'),\n ('default_post_limit_total','200'),\n ('channels_enabled','1'),\n ('channel_notify','1'),\n ('channel_text','🔥 New {type} on {app}')"
+  "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('default_post_limit_day','10'),\n ('default_post_limit_total','200'),\n ('channels_enabled','1'),\n ('channel_notify','1'),\n ('channel_text','🔥 New {type} on {app}')",
+  "CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, mime TEXT, data TEXT, owner_id INTEGER, created_at INTEGER DEFAULT (strftime('%s','now')))",
+  "CREATE TABLE IF NOT EXISTS drafts (user_id INTEGER PRIMARY KEY, caption TEXT, is_available INTEGER DEFAULT 0, expires_at INTEGER)"
 ];
 const ALTERS = [
   "ALTER TABLE users ADD COLUMN post_limit_day INTEGER",
   "ALTER TABLE users ADD COLUMN post_limit_total INTEGER",
-  "ALTER TABLE broadcasts ADD COLUMN target TEXT DEFAULT 'users'"
+  "ALTER TABLE broadcasts ADD COLUMN target TEXT DEFAULT 'users'",
+  "ALTER TABLE users ADD COLUMN age INTEGER"
 ]; // for existing databases; ignored if the column already exists
 let READY = null;
 const ready = env => READY ||= migrate(env).catch(e => { READY = null; throw e; });
@@ -361,6 +403,30 @@ async function channelJob(env) {
   await env.DB.prepare('UPDATE broadcasts SET cursor=?,sent=sent+?,failed=failed+? WHERE id=?').bind(cur, sent, fail, b.id).run();
 }
 
+async function createPost(env, me, S, x) {
+  const r = await env.DB.prepare('INSERT INTO posts(author_id,type,file_id,thumb_id,caption,duration,is_available) VALUES(?,?,?,?,?,?,?)')
+    .bind(me.tg_id, x.type, x.file_id, x.thumb_id || null, String(x.caption || '').slice(0, 500), x.duration || null, x.is_available ? 1 : 0).run();
+  const id = r.meta.last_row_id;
+  if (S.auto_broadcast === '1') await env.DB.prepare('INSERT INTO broadcasts(text,post_id) VALUES(?,?)').bind(S.new_video_text || '🔥 New video is out!', id).run();
+  if (S.channel_notify !== '0') await env.DB.prepare("INSERT INTO broadcasts(text,post_id,target) VALUES(?,?,'channels')").bind(chText(S, x.type), id).run();
+  return { ok: 1, id };
+}
+
+// thumbnail proxy: /t/<postId> (Telegram file served through the Worker, token never exposed)
+async function thumb(id, env, ctx, req) {
+  const cache = caches.default, hit = await cache.match(req); if (hit) return hit;
+  await ready(env);
+  const x = await env.DB.prepare('SELECT thumb_id FROM posts WHERE id=? AND is_deleted=0').bind(+id).first();
+  if (!x?.thumb_id) return new Response('', { status: 404 });
+  const f = await (await tg(env, 'getFile', { file_id: x.thumb_id })).json();
+  if (!f.ok) return new Response('', { status: 404 });
+  const img = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${f.result.file_path}`);
+  const ext = f.result.file_path.split('.').pop();
+  const res = new Response(img.body, { headers: { 'content-type': ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg', 'cache-control': 'public, max-age=604800' } });
+  ctx.waitUntil(cache.put(req, res.clone()));
+  return res;
+}
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url), p = url.pathname;
@@ -379,6 +445,13 @@ export default {
       ctx.waitUntil(ready(env).then(() => onUpdate(u, env)).catch(() => bump(env, 'errors')));
       return J({ ok: 1 }); // amsa nan take
     }
+    if (p.startsWith('/m/')) { // uploaded images
+      await ready(env);
+      const x = await env.DB.prepare('SELECT mime,data FROM media WHERE id=?').bind(p.slice(3)).first();
+      if (!x) return new Response('', { status: 404 });
+      return new Response(Uint8Array.from(atob(x.data), c => c.charCodeAt(0)), { headers: { 'content-type': x.mime, 'cache-control': 'public, max-age=31536000, immutable' } });
+    }
+    if (p.startsWith('/t/')) return thumb(p.slice(3), env, ctx, req);
     if (!p.startsWith('/api/')) return env.ASSETS.fetch(req);
     try { await ready(env); return await api(req, env, ctx, p, url.searchParams); }
     catch (e) { ctx.waitUntil(bump(env, 'errors')); return J({ error: 'server' }, 500); }
