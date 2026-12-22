@@ -3,7 +3,8 @@
 const enc = new TextEncoder();
 const J = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
 const POSTERS = ['admin', 'admin2', 'super_admin'];
-const A2 = { users: ['tg_id', 'is_banned', 'role'], posts: ['id', 'is_deleted', 'is_available'], comments: ['id', 'is_deleted'], applications: ['id', 'status'] }; // what a second admin may change
+const A2 = { users: ['tg_id', 'is_banned', 'is_verified', 'hide_available', 'role'], applications: ['id', 'status'], banners: ['id', 'page', 'image', 'link', 'sort_order', 'is_active'] }; // what a second admin may change (backend enforced)
+const A2_AREAS = ['users', 'applications', 'broadcast', 'banners'];
 const now = () => Math.floor(Date.now() / 1000);
 const day = () => new Date().toISOString().slice(0, 10);
 const tg = (env, m, b) => fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${m}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
@@ -92,6 +93,7 @@ async function api(req, env, ctx, p, q) {
   if (!gu) return J({ error: 'auth' }, 401);
   const me = await getUser(env, ctx, gu);
   if (me.is_banned) return J({ error: 'banned' }, 403);
+  if (me.role === 'admin2' && me.admin_disabled) me.role = 'user'; // second admin access switched off
   const S = await settings(env);
   const admin = me.role === 'admin';
   const post = req.method === 'POST';
@@ -235,7 +237,7 @@ async function api(req, env, ctx, p, q) {
   if (p === '/api/upload' && post) {
     const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(B.data || '');
     if (!m || m[2].length > 1.5e6) return J({ error: 'bad' }, 400);
-    if (B.kind !== 'avatar' && !admin) return J({ error: 'forbidden' }, 403); // banners/ads: main admin only
+    if (B.kind !== 'avatar' && !admin && me.role !== 'admin2') return J({ error: 'forbidden' }, 403); // banners/ads: main admin only
     const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
     await D.prepare('INSERT INTO media(id,mime,data,owner_id) VALUES(?,?,?,?)').bind(id, m[1], m[2], me.tg_id).run();
     return J({ url: '/m/' + id });
@@ -284,7 +286,12 @@ async function api(req, env, ctx, p, q) {
   if (p.startsWith('/api/admin/')) {
     if (!admin && me.role !== 'admin2') return J({ error: 'forbidden' }, 403);
     const a = p.slice(11);
-    if (!admin && !(a === 'approve' || a.startsWith('t/'))) return J({ error: 'forbidden' }, 403); // second admin: moderation only
+    const AREA = { approve: 'applications', apps: 'applications', app: 'applications', users: 'users', user: 'users', followers: 'users', unfollow: 'users', broadcast: 'broadcast', broadcasts: 'broadcast', broadcast_errors: 'broadcast', stats: 'stats' };
+    const area = a.startsWith('t/') ? ({ users: 'users', applications: 'applications', banners: 'banners' })[a.slice(2)] : AREA[a.split('/')[0]];
+    if (!admin) { // second admin: only Users, Applications, Broadcast, Banners (and only the areas the main admin allowed)
+      let perms = A2_AREAS; try { if (me.perms) perms = JSON.parse(me.perms); } catch {}
+      if (!area || (area !== 'stats' && !perms.includes(area))) return J({ error: 'forbidden' }, 403);
+    }
     if (a === 'overview') {
       const r = await D.batch([
         D.prepare('SELECT COUNT(*) n,SUM(role=\'super_admin\') sa,SUM(is_banned) banned,SUM(last_seen>?) active24 FROM users').bind(t - 86400),
@@ -297,15 +304,148 @@ async function api(req, env, ctx, p, q) {
     if (a === 'approve') {
       const x = await D.prepare('SELECT * FROM applications WHERE id=?').bind(B.id).first(); if (!x) return J({ error: 'none' }, 404);
       const st = B.ok ? 'approved' : 'rejected';
-      const st2 = [D.prepare('UPDATE applications SET status=? WHERE id=?').bind(st, B.id)];
+      const st2 = [D.prepare('UPDATE applications SET status=?,reject_reason=?,reviewed_by=?,reviewed_at=? WHERE id=?').bind(st, B.ok ? null : String(B.reason || '').slice(0, 300), me.tg_id, now(), B.id)];
+      logA(env, ctx, me, (B.ok ? 'approve' : 'reject') + ' application', 'application:' + B.id, B.reason || '');
       if (B.ok) st2.push(D.prepare("UPDATE users SET role='super_admin',full_name=?,phone=?,country=?,state=?,city=?,gender=?,photo=COALESCE(?,photo) WHERE tg_id=? AND role!='admin'").bind(x.full_name, x.phone, x.country, x.state, x.city, x.gender, x.photo, x.user_id));
       await D.batch(st2);
-      ctx.waitUntil(notify(env, ctx, S, x.user_id, 'apply', null, null, B.ok ? '🎉 Your membership was approved' : 'Your membership application was not approved'));
-      ctx.waitUntil(tg(env, 'sendMessage', { chat_id: x.user_id, text: B.ok ? '✅ You have been approved as a Member. You can now post.' : '❌ Your application was not approved.' }));
+      ctx.waitUntil(notify(env, ctx, S, x.user_id, 'apply', null, null, B.ok ? '🎉 Your membership was approved' : 'Your membership application was not approved' + (B.reason ? ': ' + B.reason : '')));
+      ctx.waitUntil(tg(env, 'sendMessage', { chat_id: x.user_id, text: B.ok ? '✅ You have been approved as a Member. You can now post.' : '❌ Your application was not approved.' + (B.reason ? '\nReason: ' + B.reason : '') }));
       return J({ ok: 1 });
     }
     if (a === 'broadcast') {
-      await D.prepare('INSERT INTO broadcasts(text,post_id) VALUES(?,?)').bind(B.text || '', B.post_id || null).run(); return J({ ok: 1 });
+      await D.prepare('INSERT INTO broadcasts(text,post_id,media_url) VALUES(?,?,?)').bind(B.text || '', B.post_id || null, /^\/m\/[a-f0-9]+$/.test(B.media || '') ? B.media : null).run(); logA(env, ctx, me, 'send broadcast', 'broadcast', B.text); return J({ ok: 1 });
+    }
+    const Q = k => q.get(k) || '', lim = Math.min(+Q('limit') || 20, 50), off = (+Q('page') || 0) * lim, like = v => '%' + String(v).slice(0, 40) + '%';
+    if (a === 'stats') {
+      const t0 = now(), d30 = t0 - 30 * 86400, d0 = t0 - (t0 % 86400);
+      if (!admin) { const [u, ap] = await D.batch([D.prepare('SELECT COUNT(*) n FROM users'), D.prepare("SELECT COUNT(*) n FROM applications WHERE status='pending'")]); return J({ basic: true, users: u.results[0].n, pending: ap.results[0].n }); }
+      const day = c => `strftime('%Y-%m-%d',${c},'unixepoch')`;
+      const r = await D.batch([
+        D.prepare('SELECT COUNT(*) total,COALESCE(SUM(last_seen>?1),0) active,COALESCE(SUM(created_at>=?2),0) today,COALESCE(SUM(is_banned),0) banned,COALESCE(SUM(role=\'super_admin\'),0) members FROM users').bind(t0 - 86400, d0),
+        D.prepare('SELECT COUNT(*) n FROM posts WHERE is_deleted=0'), D.prepare('SELECT COUNT(*) n FROM follows'), D.prepare('SELECT COUNT(*) n FROM likes'),
+        D.prepare("SELECT COALESCE(SUM(status='pending'),0) p,COALESCE(SUM(status='approved'),0) a,COALESCE(SUM(status='rejected'),0) r FROM applications"),
+        D.prepare('SELECT COUNT(*) n FROM banners'), D.prepare('SELECT COUNT(*) n,COALESCE(SUM(is_active),0) a FROM ads'), D.prepare('SELECT COUNT(*) n FROM ad_companies'),
+        D.prepare("SELECT COUNT(*) n,COALESCE(SUM(sent),0) s,COALESCE(SUM(failed),0) f FROM broadcasts WHERE COALESCE(target,'users')='users'"),
+        D.prepare(`SELECT ${day('created_at')} d,COUNT(*) n FROM users WHERE created_at>=? GROUP BY d`).bind(d30),
+        D.prepare(`SELECT ${day('created_at')} d,COUNT(*) n FROM posts WHERE created_at>=? GROUP BY d`).bind(d30),
+        D.prepare(`SELECT ${day('created_at')} d,COUNT(*) n FROM likes WHERE created_at>=? GROUP BY d`).bind(d30),
+        D.prepare('SELECT tg_id,full_name,username,photo,is_banned,created_at FROM users ORDER BY created_at DESC LIMIT 5'),
+        D.prepare('SELECT p.id,p.type,p.caption,p.views,p.likes_count,p.created_at,u.full_name FROM posts p LEFT JOIN users u ON u.tg_id=p.author_id WHERE p.is_deleted=0 ORDER BY p.id DESC LIMIT 5'),
+        D.prepare("SELECT id,full_name,photo,country,created_at FROM applications WHERE status='pending' ORDER BY id DESC LIMIT 5"),
+        D.prepare('SELECT l.action,l.target,l.created_at,u.full_name FROM admin_log l LEFT JOIN users u ON u.tg_id=l.admin_id ORDER BY l.id DESC LIMIT 6'),
+        D.prepare('SELECT * FROM usage_daily ORDER BY day DESC LIMIT 30'),
+        D.prepare('SELECT COUNT(*) n,COALESCE(SUM(comments_count),0) c,COALESCE(SUM(views),0) v FROM posts WHERE is_deleted=0')]);
+      const o = i => r[i].results;
+      return J({ users: o(0)[0], posts: o(1)[0].n, follows: o(2)[0].n, likes: o(3)[0].n, apps: o(4)[0], banners: o(5)[0].n, ads: o(6)[0], companies: o(7)[0].n, bc: o(8)[0],
+        s_users: o(9), s_posts: o(10), s_likes: o(11), recent_users: o(12), recent_posts: o(13), pending: o(14), logs: o(15), usage: o(16), eng: o(17)[0] });
+    }
+    if (a === 'users') { // user directory
+      const args = []; let w = '1=1';
+      if (Q('s')) { args.push(like(Q('s'))); w += ` AND (full_name LIKE ?${args.length} OR username LIKE ?${args.length} OR CAST(tg_id AS TEXT) LIKE ?${args.length})`; }
+      if (Q('country')) { args.push(Q('country')); w += ` AND country=?${args.length}`; }
+      if (Q('role')) { args.push(Q('role')); w += ` AND role=?${args.length}`; }
+      if (Q('verified') === '1') w += ' AND is_verified=1'; if (Q('verified') === '0') w += ' AND COALESCE(is_verified,0)=0';
+      if (Q('status') === 'banned') w += ' AND is_banned=1'; if (Q('status') === 'active') w += ' AND COALESCE(is_banned,0)=0';
+      const o = { new: 'created_at DESC', old: 'created_at ASC', name: 'full_name COLLATE NOCASE ASC', seen: 'last_seen DESC' }[Q('sort')] || 'created_at DESC';
+      const [r, c, co] = await D.batch([D.prepare(`SELECT tg_id,username,full_name,photo,country,role,is_verified,is_banned,hide_available,created_at,last_seen FROM users WHERE ${w} ORDER BY ${o} LIMIT ${lim} OFFSET ${off}`).bind(...args), D.prepare(`SELECT COUNT(*) n FROM users WHERE ${w}`).bind(...args), D.prepare("SELECT DISTINCT country FROM users WHERE country IS NOT NULL AND country!=''")]);
+      return J({ rows: r.results, total: c.results[0].n, countries: co.results.map(x => x.country) });
+    }
+    if (a.startsWith('user/')) { // one user: everything
+      const id = +a.slice(5);
+      const [u, st, ap, act, ps] = await D.batch([
+        D.prepare('SELECT * FROM users WHERE tg_id=?').bind(id),
+        D.prepare('SELECT (SELECT COUNT(*) FROM posts WHERE author_id=?1 AND is_deleted=0) posts,(SELECT COUNT(*) FROM follows WHERE following_id=?1) followers,(SELECT COUNT(*) FROM follows WHERE follower_id=?1) following,(SELECT COALESCE(SUM(likes_count),0) FROM posts WHERE author_id=?1 AND is_deleted=0) likes_received,(SELECT COUNT(*) FROM likes WHERE user_id=?1) likes_given,(SELECT COUNT(*) FROM comments WHERE user_id=?1) comments,(SELECT COALESCE(SUM(views),0) FROM posts WHERE author_id=?1 AND is_deleted=0) views').bind(id),
+        D.prepare('SELECT id,status,reason,reject_reason,created_at FROM applications WHERE user_id=? ORDER BY id DESC').bind(id),
+        D.prepare("SELECT 'like' k,l.created_at t,p.caption x FROM likes l JOIN posts p ON p.id=l.post_id WHERE l.user_id=?1 UNION ALL SELECT 'comment',c.created_at,c.text FROM comments c WHERE c.user_id=?1 UNION ALL SELECT 'post',created_at,caption FROM posts WHERE author_id=?1 ORDER BY t DESC LIMIT 40").bind(id),
+        D.prepare('SELECT id,type,caption,views,likes_count,comments_count,created_at,is_available,is_deleted FROM posts WHERE author_id=? ORDER BY id DESC LIMIT 60').bind(id)]);
+      if (!u.results[0]) return J({ error: 'none' }, 404);
+      return J({ user: u.results[0], stats: st.results[0], applications: ap.results, activity: act.results, posts: ps.results });
+    }
+    if (a === 'followers') { // followers / following list
+      const id = +Q('id'), fg = Q('type') === 'following', col = fg ? 'following_id' : 'follower_id', me2 = fg ? 'follower_id' : 'following_id', sv = Q('s') ? like(Q('s')) : null;
+      const r = await D.prepare(`SELECT u.tg_id,u.full_name,u.username,u.photo,u.is_verified,fl.created_at FROM follows fl JOIN users u ON u.tg_id=fl.${col} WHERE fl.${me2}=?1 AND (?2 IS NULL OR u.full_name LIKE ?2 OR u.username LIKE ?2) ORDER BY fl.created_at DESC LIMIT 100`).bind(id, sv).all();
+      return J({ rows: r.results });
+    }
+    if (a === 'unfollow' && post) { await D.prepare('DELETE FROM follows WHERE follower_id=? AND following_id=?').bind(B.follower_id, B.following_id).run(); logA(env, ctx, me, 'remove follow', `user:${B.follower_id}->${B.following_id}`, ''); return J({ ok: 1 }); }
+    if (a === 'user_delete' && admin && post) {
+      const id = +B.id, u = await D.prepare('SELECT role FROM users WHERE tg_id=?').bind(id).first();
+      if (!u || ['admin', 'admin2'].includes(u.role)) return J({ error: 'forbidden' }, 403);
+      await D.batch([D.prepare('UPDATE posts SET likes_count=MAX(likes_count-1,0) WHERE id IN (SELECT post_id FROM likes WHERE user_id=?)').bind(id), D.prepare('DELETE FROM likes WHERE user_id=?').bind(id),
+        D.prepare('DELETE FROM follows WHERE follower_id=? OR following_id=?').bind(id, id), D.prepare('UPDATE comments SET is_deleted=1 WHERE user_id=?').bind(id), D.prepare('UPDATE posts SET is_deleted=1 WHERE author_id=?').bind(id),
+        D.prepare('DELETE FROM notifications WHERE user_id=? OR actor_id=?').bind(id, id), D.prepare('DELETE FROM users WHERE tg_id=?').bind(id)]);
+      logA(env, ctx, me, 'delete user', 'user:' + id, ''); return J({ ok: 1 });
+    }
+    if (a === 'recalc' && admin && post) { // counts from the real records
+      if (B.type === 'post') await D.prepare('UPDATE posts SET likes_count=(SELECT COUNT(*) FROM likes WHERE post_id=?1),comments_count=(SELECT COUNT(*) FROM comments WHERE post_id=?1 AND is_deleted=0) WHERE id=?1').bind(B.id).run();
+      else await D.prepare('UPDATE users SET followers_boost=0 WHERE tg_id=?').bind(B.id).run();
+      logA(env, ctx, me, 'recalculate ' + B.type, B.type + ':' + B.id, ''); return J({ ok: 1 });
+    }
+    if (a === 'posts' && admin) { // posts directory
+      const args = []; let w = '1=1';
+      if (Q('s')) { args.push(like(Q('s'))); w += ` AND (p.caption LIKE ?${args.length} OR CAST(p.id AS TEXT) LIKE ?${args.length})`; }
+      if (Q('author')) { args.push(like(Q('author'))); w += ` AND (u.full_name LIKE ?${args.length} OR u.username LIKE ?${args.length} OR CAST(u.tg_id AS TEXT) LIKE ?${args.length})`; }
+      if (Q('from')) { args.push(+Q('from')); w += ` AND p.created_at>=?${args.length}`; }
+      if (Q('to')) { args.push(+Q('to')); w += ` AND p.created_at<?${args.length}`; }
+      if (Q('type')) { args.push(Q('type')); w += ` AND p.type=?${args.length}`; }
+      if (Q('avail') === '1') w += ' AND p.is_available=1'; if (Q('avail') === '0') w += ' AND p.is_available=0';
+      if (Q('deleted') !== '1') w += ' AND p.is_deleted=0';
+      const o = Q('sort') === 'old' ? 'p.id ASC' : Q('sort') === 'likes' ? 'p.likes_count DESC' : 'p.id DESC';
+      const [r, c] = await D.batch([D.prepare(`SELECT p.id,p.type,p.caption,p.views,p.likes_count,p.comments_count,p.is_available,p.is_deleted,p.created_at,u.tg_id uid,u.full_name author_name,u.photo author_photo FROM posts p LEFT JOIN users u ON u.tg_id=p.author_id WHERE ${w} ORDER BY ${o} LIMIT ${lim} OFFSET ${off}`).bind(...args),
+        D.prepare(`SELECT COUNT(*) n FROM posts p LEFT JOIN users u ON u.tg_id=p.author_id WHERE ${w}`).bind(...args)]);
+      return J({ rows: r.results, total: c.results[0].n });
+    }
+    if (a.startsWith('post/') && admin) { // one post: media, comments, likes
+      const id = +a.slice(5);
+      const [p1, cm, lk, lc] = await D.batch([
+        D.prepare('SELECT p.*,u.full_name author_name,u.photo author_photo,u.username author_username FROM posts p LEFT JOIN users u ON u.tg_id=p.author_id WHERE p.id=?').bind(id),
+        D.prepare('SELECT c.id,c.text,c.created_at,c.user_id,u.full_name author_name,u.photo author_photo FROM comments c LEFT JOIN users u ON u.tg_id=c.user_id WHERE c.post_id=? AND c.is_deleted=0 ORDER BY c.id DESC LIMIT 100').bind(id),
+        D.prepare('SELECT l.user_id,l.created_at,u.full_name,u.username,u.photo FROM likes l LEFT JOIN users u ON u.tg_id=l.user_id WHERE l.post_id=?1 AND (?2 IS NULL OR u.full_name LIKE ?2 OR u.username LIKE ?2) ORDER BY l.created_at DESC LIMIT 200').bind(id, Q('s') ? like(Q('s')) : null),
+        D.prepare('SELECT COUNT(*) n FROM likes WHERE post_id=?').bind(id)]);
+      if (!p1.results[0]) return J({ error: 'none' }, 404);
+      const { file_id, ...pp } = p1.results[0];
+      return J({ post: pp, comments: cm.results, likes: lk.results, real_likes: lc.results[0].n });
+    }
+    if (a === 'like_remove' && admin && post) { const r = await D.prepare('DELETE FROM likes WHERE post_id=? AND user_id=?').bind(B.post_id, B.user_id).run(); if (r.meta.changes) await D.prepare('UPDATE posts SET likes_count=MAX(likes_count-1,0) WHERE id=?').bind(B.post_id).run(); logA(env, ctx, me, 'remove like', `post:${B.post_id}`, 'user ' + B.user_id); return J({ ok: 1 }); }
+    if (a === 'comment_delete' && admin && post) { const r = await D.prepare('UPDATE comments SET is_deleted=1 WHERE id=? AND is_deleted=0').bind(B.id).run(); if (r.meta.changes) await D.prepare('UPDATE posts SET comments_count=MAX(comments_count-1,0) WHERE id=(SELECT post_id FROM comments WHERE id=?)').bind(B.id).run(); logA(env, ctx, me, 'delete comment', 'comment:' + B.id, ''); return J({ ok: 1 }); }
+    if (a === 'comments' && admin) {
+      const args = []; let w = Q('deleted') === '1' ? '1=1' : 'c.is_deleted=0';
+      if (Q('s')) { args.push(like(Q('s'))); w += ` AND c.text LIKE ?${args.length}`; }
+      if (Q('post')) { args.push(+Q('post')); w += ` AND c.post_id=?${args.length}`; }
+      if (Q('author')) { args.push(like(Q('author'))); w += ` AND (u.full_name LIKE ?${args.length} OR u.username LIKE ?${args.length} OR CAST(u.tg_id AS TEXT) LIKE ?${args.length})`; }
+      const [r, c] = await D.batch([D.prepare(`SELECT c.id,c.text,c.post_id,c.user_id,c.created_at,c.is_deleted,u.full_name author_name,u.photo author_photo,p.caption post_caption FROM comments c LEFT JOIN users u ON u.tg_id=c.user_id LEFT JOIN posts p ON p.id=c.post_id WHERE ${w} ORDER BY c.id DESC LIMIT ${lim} OFFSET ${off}`).bind(...args),
+        D.prepare(`SELECT COUNT(*) n FROM comments c LEFT JOIN users u ON u.tg_id=c.user_id WHERE ${w}`).bind(...args)]);
+      return J({ rows: r.results, total: c.results[0].n });
+    }
+    if (a === 'apps') { // applications by status
+      const args = []; let w = '1=1';
+      if (['pending', 'approved', 'rejected'].includes(Q('status'))) { args.push(Q('status')); w += ` AND status=?${args.length}`; }
+      if (Q('s')) { args.push(like(Q('s'))); w += ` AND (full_name LIKE ?${args.length} OR tg_username LIKE ?${args.length} OR phone LIKE ?${args.length})`; }
+      const [r, c] = await D.batch([D.prepare(`SELECT id,user_id,full_name,tg_username,country,photo,status,created_at FROM applications WHERE ${w} ORDER BY id DESC LIMIT ${lim} OFFSET ${off}`).bind(...args), D.prepare('SELECT status,COUNT(*) n FROM applications GROUP BY status')]);
+      return J({ rows: r.results, counts: c.results });
+    }
+    if (a.startsWith('app/')) {
+      const ap = await D.prepare('SELECT a.*,r.full_name reviewer FROM applications a LEFT JOIN users r ON r.tg_id=a.reviewed_by WHERE a.id=?').bind(+a.slice(4)).first(); if (!ap) return J({ error: 'none' }, 404);
+      const [prev, u] = await D.batch([D.prepare('SELECT id,status,reject_reason,created_at FROM applications WHERE user_id=? AND id!=? ORDER BY id DESC').bind(ap.user_id, ap.id), D.prepare('SELECT tg_id,full_name,username,photo,role FROM users WHERE tg_id=?').bind(ap.user_id)]);
+      return J({ app: ap, previous: prev.results, user: u.results[0] || null });
+    }
+    if (a === 'admins' && admin) return J({ rows: (await D.prepare("SELECT tg_id,full_name,username,photo,role,perms,admin_disabled,last_seen,(SELECT COUNT(*) FROM admin_log WHERE admin_id=users.tg_id) actions FROM users WHERE role IN ('admin','admin2') ORDER BY role,created_at").all()).results });
+    if (a === 'admin_update' && admin && post) {
+      const perms = JSON.stringify((B.perms || []).filter(x => A2_AREAS.includes(x)));
+      await D.prepare("UPDATE users SET perms=?,admin_disabled=? WHERE tg_id=? AND role='admin2'").bind(perms, B.disabled ? 1 : 0, B.tg_id).run();
+      logA(env, ctx, me, 'update second admin', 'user:' + B.tg_id, perms + (B.disabled ? ' (disabled)' : '')); return J({ ok: 1 });
+    }
+    if (a === 'broadcasts') return J({ rows: (await D.prepare("SELECT id,text,media_url,status,sent,failed,cursor,created_at FROM broadcasts WHERE COALESCE(target,'users')='users' ORDER BY id DESC LIMIT 30").all()).results, users: (await D.prepare('SELECT COUNT(*) n FROM users WHERE is_banned=0').first()).n });
+    if (a === 'broadcast_errors') return J({ rows: (await D.prepare('SELECT e.user_id,e.error,e.created_at,u.full_name,u.username FROM broadcast_errors e LEFT JOIN users u ON u.tg_id=e.user_id WHERE e.broadcast_id=? ORDER BY e.id DESC LIMIT 100').bind(+Q('id')).all()).results });
+    if (a === 'logs' && admin) {
+      const args = []; let w = '1=1';
+      if (Q('s')) { args.push(like(Q('s'))); w += ` AND (l.action LIKE ?${args.length} OR l.target LIKE ?${args.length} OR l.detail LIKE ?${args.length})`; }
+      if (Q('admin')) { args.push(+Q('admin')); w += ` AND l.admin_id=?${args.length}`; }
+      if (Q('action')) { args.push(Q('action')); w += ` AND l.action=?${args.length}`; }
+      if (Q('from')) { args.push(+Q('from')); w += ` AND l.created_at>=?${args.length}`; }
+      if (Q('to')) { args.push(+Q('to')); w += ` AND l.created_at<?${args.length}`; }
+      const [r, c, ad, ac] = await D.batch([D.prepare(`SELECT l.id,l.admin_id,l.action,l.target,l.detail,l.created_at,u.full_name admin_name FROM admin_log l LEFT JOIN users u ON u.tg_id=l.admin_id WHERE ${w} ORDER BY l.id DESC LIMIT ${lim} OFFSET ${off}`).bind(...args),
+        D.prepare(`SELECT COUNT(*) n FROM admin_log l WHERE ${w}`).bind(...args), D.prepare('SELECT DISTINCT l.admin_id id,u.full_name name FROM admin_log l LEFT JOIN users u ON u.tg_id=l.admin_id'), D.prepare('SELECT DISTINCT action FROM admin_log')]);
+      return J({ rows: r.results, total: c.results[0].n, admins: ad.results, actions: ac.results.map(x => x.action) });
     }
     if (a === 'add_member' && admin) { // make someone a member without the form
       const w = String(B.who || '').trim().replace(/^@/, ''), role = ['super_admin', 'admin2', 'user'].includes(B.role) ? B.role : 'super_admin';
@@ -322,9 +462,9 @@ async function api(req, env, ctx, p, q) {
       const pk = PK[tb] || 'id';
       if (!post) return J({ rows: await adminList(env, tb, q) });
       if (!admin) { // second admin: only the allowed fields, never delete, never touch admins
-        if (B._del !== undefined) return J({ error: 'forbidden' }, 403);
-        for (const k of Object.keys(B)) if (!A2[tb].includes(k)) delete B[k];
-        if (!B[pk]) return J({ error: 'bad' }, 400);
+        if (B._del !== undefined && tb !== 'banners') return J({ error: 'forbidden' }, 403);
+        for (const k of Object.keys(B)) if (!A2[tb].includes(k) && k !== '_del') delete B[k];
+        if (!B[pk] && tb !== 'banners') return J({ error: 'bad' }, 400);
         if (tb === 'users') {
           const tgt = await D.prepare('SELECT role FROM users WHERE tg_id=?').bind(B.tg_id).first();
           if (!['user', 'super_admin'].includes(tgt?.role) || (B.role !== undefined && !['user', 'super_admin'].includes(B.role))) return J({ error: 'forbidden' }, 403);
@@ -337,7 +477,7 @@ async function api(req, env, ctx, p, q) {
         await D.prepare(`INSERT INTO ${tb}(${k}) VALUES(${k.map(() => '?')}) ON CONFLICT(${pk}) DO ${set ? 'UPDATE SET ' + set : 'NOTHING'}`).bind(...k.map(x => B[x])).run();
         if (tb === 'settings') { SC.t = 0; if (B.key === 'menu_button_text') ctx.waitUntil(applyMenu(env)); }
       }
-      ctx.waitUntil(D.prepare('INSERT INTO admin_log(admin_id,action,detail) VALUES(?,?,?)').bind(me.tg_id, tb, JSON.stringify(B).slice(0, 300)).run());
+      logA(env, ctx, me, (B._del !== undefined ? 'delete ' : 'update ') + tb, tb + ':' + (B[pk] ?? B._del ?? 'new'), JSON.stringify(B));
       return J({ ok: 1 });
     }
   }
@@ -370,7 +510,7 @@ async function onUpdate(u, env) {
 
 // ---------- DATABASE: tables are created automatically (idempotent) ----------
 // To add a table/column: add it to SCHEMA (or ALTERS), then bump SCHEMA_V by 1. No manual steps.
-const SCHEMA_V = '5';
+const SCHEMA_V = '6';
 const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS settings (\n  key TEXT PRIMARY KEY,\n  value TEXT\n)",
   "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('app_name','Favorite'),\n ('tagline','Connect • Discover • Enjoy'),\n ('theme_primary','#7B2FF7'),\n ('theme_accent','#FFC93C'),\n ('new_badge_hours','24'),\n ('rate_limit_per_hour','100'),\n ('rate_limit_gap_seconds','1'),\n ('privacy_policy','Write your privacy policy here from the admin panel.'),\n ('terms','Write your terms here from the admin panel.'),\n ('support_contact','')",
@@ -402,7 +542,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS drafts (user_id INTEGER PRIMARY KEY, caption TEXT, is_available INTEGER DEFAULT 0, expires_at INTEGER)",
   "CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, type TEXT, actor_id INTEGER, post_id INTEGER, text TEXT, is_read INTEGER DEFAULT 0, created_at INTEGER DEFAULT (strftime('%s','now')))",
   "CREATE INDEX IF NOT EXISTS idx_notif ON notifications(user_id,id DESC)",
-  "INSERT OR IGNORE INTO settings (key,value) VALUES ('menu_button_text','Open Now'),('phone_samples','Nigeria=+234 801 234 5678;Ghana=+233 24 123 4567'),('notify_dm','0'),('channel_media','0')"
+  "INSERT OR IGNORE INTO settings (key,value) VALUES ('menu_button_text','Open Now'),('phone_samples','Nigeria=+234 801 234 5678;Ghana=+233 24 123 4567'),('notify_dm','0'),('channel_media','0')",
+  "CREATE TABLE IF NOT EXISTS broadcast_errors (id INTEGER PRIMARY KEY AUTOINCREMENT, broadcast_id INTEGER, user_id INTEGER, error TEXT, created_at INTEGER DEFAULT (strftime('%s','now')))"
 ];
 const ALTERS = [
   "ALTER TABLE users ADD COLUMN post_limit_day INTEGER",
@@ -423,6 +564,13 @@ const ALTERS = [
   "ALTER TABLE ads ADD COLUMN kind TEXT DEFAULT 'other'",
   "ALTER TABLE ads ADD COLUMN button2_text TEXT",
   "ALTER TABLE ads ADD COLUMN cooldown_min INTEGER DEFAULT 0",
+  "ALTER TABLE applications ADD COLUMN reject_reason TEXT",
+  "ALTER TABLE applications ADD COLUMN reviewed_by INTEGER",
+  "ALTER TABLE applications ADD COLUMN reviewed_at INTEGER",
+  "ALTER TABLE users ADD COLUMN perms TEXT",
+  "ALTER TABLE users ADD COLUMN admin_disabled INTEGER DEFAULT 0",
+  "ALTER TABLE broadcasts ADD COLUMN media_url TEXT",
+  "ALTER TABLE admin_log ADD COLUMN target TEXT",
   "UPDATE nav_items SET key=CASE id WHEN 1 THEN 'home' WHEN 2 THEN 'new' WHEN 3 THEN 'available' WHEN 4 THEN 'bcmb' WHEN 5 THEN 'profile' END WHERE id BETWEEN 1 AND 5"
 ]; // for existing databases; ignored if the column already exists
 let READY = null;
@@ -501,6 +649,8 @@ async function createPost(env, me, S, x) {
   return { ok: 1, id };
 }
 
+function logA(env, ctx, me, action, target, detail) { ctx.waitUntil(env.DB.prepare('INSERT INTO admin_log(admin_id,action,target,detail) VALUES(?,?,?,?)').bind(me.tg_id, action, target || null, String(detail || '').slice(0, 300)).run()); }
+
 // notifications (bell in the app, optionally also a Telegram message from the bot)
 async function notify(env, ctx, S, uid, type, actor, postId, text) {
   if (!uid || uid === actor) return;
@@ -559,10 +709,11 @@ async function video(id, url, env, req) {
 async function thumb(id, env, ctx, req) {
   const cache = caches.default, hit = await cache.match(req); if (hit) return hit;
   await ready(env);
-  const x = await env.DB.prepare('SELECT thumb_id,thumb_url FROM posts WHERE id=? AND is_deleted=0').bind(+id).first();
+  const x = await env.DB.prepare('SELECT type,file_id,thumb_id,thumb_url FROM posts WHERE id=? AND is_deleted=0').bind(+id).first();
   if (x?.thumb_url) return new Response(null, { status: 302, headers: { location: x.thumb_url, 'cache-control': 'public, max-age=86400' } });
-  if (!x?.thumb_id) return new Response('', { status: 404 });
-  const f = await (await tg(env, 'getFile', { file_id: x.thumb_id })).json();
+  const tid = x?.thumb_id || (x?.type === 'photo' ? x.file_id : null);
+  if (!tid) return new Response('', { status: 404 });
+  const f = await (await tg(env, 'getFile', { file_id: tid })).json();
   if (!f.ok) return new Response('', { status: 404 });
   const img = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${f.result.file_path}`);
   const ext = f.result.file_path.split('.').pop();
@@ -617,9 +768,11 @@ export default {
     const text = b.text + (ad ? `\n\n📢 ${ad.title || ''} ${ad.text || ''}` : '');
     let sent = 0, fail = 0, cur = b.cursor;
     for (const x of us) {
-      const r = await tg(env, 'sendMessage', { chat_id: x.tg_id, text, reply_markup: kb });
+      const r = b.media_url ? await tg(env, 'sendPhoto', { chat_id: x.tg_id, photo: appUrl(env, S) + b.media_url, caption: text.slice(0, 1000), reply_markup: kb })
+        : await tg(env, 'sendMessage', { chat_id: x.tg_id, text, reply_markup: kb });
       if (r.status === 429) break; // continue on the next run
-      r.ok ? sent++ : fail++; cur = x.tg_id;
+      if (r.ok) sent++; else { fail++; ctx.waitUntil(env.DB.prepare('INSERT INTO broadcast_errors(broadcast_id,user_id,error) VALUES(?,?,?)').bind(b.id, x.tg_id, String(r.status)).run()); }
+      cur = x.tg_id;
     }
     await env.DB.prepare('UPDATE broadcasts SET cursor=?,sent=sent+?,failed=failed+? WHERE id=?').bind(cur, sent, fail, b.id).run();
   }
