@@ -238,7 +238,8 @@ async function profView(){
   ${row('🛡️','Privacy Policy & Terms','Read our policies','policy()')}
   ${B.settings.support_contact?row('🎧','Help & Support','Get help or contact us',`tg.openTelegramLink('https://t.me/${esc(B.settings.support_contact.replace('@',''))}')`):''}
   ${B.quota?row('📤','Post Limit',`Today: ${B.quota.d}/${B.quota.ld||'∞'} · Total: ${B.quota.t}/${B.quota.lt||'∞'}`,'void 0'):''}
-  ${['admin','admin2'].includes(m.role)?row('⚙️','Admin Panel',isAdm()?'Full control':'Moderation tools','adminView()'):''}${row('🚪','Logout','Close the app','tg.close()')}`}
+  ${['admin','admin2'].includes(m.role)?row('⚙️','Admin Panel',isAdm()?'Full control':'Moderation tools','openAdmin()')+row('🧰','Classic Admin','Old version (kept as a backup)','adminView()'):''}${row('🚪','Logout','Close the app','tg.close()')}`}
+function openAdmin(){try{sessionStorage.setItem('init',tg.initData)}catch{}location.href='/admin.html'}
 async function togglePriv(){try{const v=B.me.is_private?0:1;await api('me/update',{is_private:v});B.me.is_private=v;toast(v?'🔒 Private':'🌍 Public');profView()}catch(e){err(e)}}
 function editProf(){const m=B.me;
   sheet(`<h3>Edit Profile</h3><label>Profile picture</label><div class=up><img id=ep src="${esc(m.photo||'')}" ${m.photo?'':'style=display:none'}><button class=ghost onclick="upProf()">⬆ Upload photo</button></div><input type=hidden id=e_photo>
