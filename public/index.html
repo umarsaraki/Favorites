@@ -84,6 +84,8 @@ nav button[data-k=chat]{flex:0 0 64px;height:64px;margin-top:-24px;border-radius
 .olx{position:absolute;right:0;bottom:0;width:12px;height:12px;border-radius:50%;background:#22e07a;border:2px solid #0d0420}.gb{font-size:10px;font-weight:800;background:var(--p);color:#fff;border-radius:8px;padding:1px 6px;vertical-align:middle}
 .ann{background:linear-gradient(160deg,#2a0f55,#12052a);border:1.5px solid #ffd35a88;border-radius:18px;padding:12px;box-shadow:0 0 12px #7b2ff755;align-self:stretch}.ann .bg{display:inline-block;background:linear-gradient(90deg,#ffc93c,#ff9f1c);color:#1a0a33;font-weight:800;font-size:12px;border-radius:10px;padding:2px 10px;margin-bottom:8px}.ann small{display:block;color:var(--m);margin-top:8px;font-size:11px}.ann img{max-width:100%;border-radius:12px;margin-top:8px}
 .tk::before{content:'✓';font-style:normal}.mg.seen .tk::before{content:'✓✓';color:#4fd1ff}
+.ct{position:relative}.ct .cb{position:absolute;top:6px;right:8px;background:#ff3b5c}nav button[data-k=chat]{position:relative}.nbg{position:absolute;top:-2px;right:-2px;background:#ff3b5c;color:#fff;border-radius:11px;min-width:22px;font-size:11px;font-weight:800;padding:2px 6px;border:2px solid #0d0420}
+#cbn{position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:10px;right:10px;z-index:99;background:linear-gradient(160deg,#2a0f55,#12052a);border:1.5px solid #ffd35a;border-radius:16px;padding:10px 14px;box-shadow:0 0 16px #ffc93c88;display:none;flex-direction:column;gap:2px}#cbn.show{display:flex}#cbn b{color:var(--a)}#cbn span{font-size:13px;color:#fff;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 </style></head><body>
 <div id="app"></div><div id="pv"></div><div id="sh"></div><div id="toast"></div><nav id="nav"></nav>
 <script>
@@ -101,7 +103,7 @@ function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';cl
 const err=e=>toast(e.j?.msg||(e.code==429?'⏳ Please wait a moment':e.j?.error=='pending'?'⏳ Already pending':'Something went wrong, try again'));
 function sheet(h){$('#sh').innerHTML=`<div class=box><button class=x onclick=closeSheet()>✕</button>${h}</div>`;$('#sh').classList.add('on');tg.BackButton?.show()}
 function closeSheet(){clearInterval(TMR);$('#sh').classList.remove('on');if(!inAdmin&&!$('#pv').classList.contains('on'))tg.BackButton?.hide()}
-function closePv(){clearTimeout(POLL);CH=null;$('#pv').classList.remove('on');$('#pv').innerHTML='';if(!inAdmin)tg.BackButton?.hide();if(typeof CUR!='undefined'&&CUR=='chat'&&$('#cl'))loadChats()}
+function closePv(){clearTimeout(POLL);CH=null;$('#pv').classList.remove('on');$('#pv').innerHTML='';if(!inAdmin)tg.BackButton?.hide();if(typeof CUR!='undefined'&&CUR=='chat'&&$('#cl'))loadChats();chatSum()}
 $('#sh').onclick=e=>{if(e.target.id=='sh')closeSheet()};
 tg.BackButton?.onClick(()=>{if($('#sh').classList.contains('on'))closeSheet();else if($('#pv').classList.contains('on'))closePv();else if(inAdmin)go('profile')});
 const canPost=()=>['admin','admin2','super_admin'].includes(B.me.role),isAdm=()=>B.me.role=='admin';
@@ -338,12 +340,12 @@ async function saveSet(){let n=0;try{for(const e of document.querySelectorAll('#
 /* ================= CHAT ================= */
 const CHON=()=>B.settings.chat_enabled==='1';
 let CH=null,POLL=null,PI=4000,TAGS=[],FUM=null,FUT,GPH=null;
-const snip=t=>String(t||'').split('\n')[0].slice(0,50);
+const snip=t=>{const l=String(t||'').split('\n')[0];return /^\/m\//.test(l)?'📷 Photo':l.slice(0,50)};
 const chatBtn=a=>CHON()?`<button class=ghost style="flex:0 0 auto" onclick="closePv();dm(${a})">💬</button>`:'';
 async function dm(u){try{const r=await api('chat/dm',{user:u});closeSheet();go('chat');openChat(r.id)}catch(e){e.j&&e.j.error=='private'?toast('🔒 This profile is private'):err(e)}}
-function chatHome(){clearTimeout(POLL);const t=(i,l,f)=>`<button class=ct onclick="${f}"><span>${i}</span>${l}</button>`;
- $('#app').innerHTML=head()+`<div class=ctiles>${t('🎧','Support','openSupport()')}${t('👥','Public Chat','openChat(1)')}${t('📢','Announcement','openChat(2)')}${canPost()?t('➕','Create Group','newGroup()'):''}${t('🚩','Report','reportSheet()')}</div><h2>💬 Chats <button class=see onclick="findUser()">🔍 New</button></h2><div id=cl></div>`;loadChats()}
-async function loadChats(){try{const r=await api('chat/list');if(!$('#cl'))return;$('#cl').innerHTML=r.items.map(c=>`<div class=lr onclick="openChat(${c.id})"><div class=t>${c.photo?`<img src="${esc(c.photo)}">`:c.kind=='dm'?'👤':'👥'}${c.online?'<i class=olx></i>':''}</div><div class=b><b>${esc(c.title)}</b>${c.kind=='group'?' <span class=gb>GROUP</span>':''}<small>${esc(snip(c.last))}</small></div>${c.unread?`<span class=cb>${c.unread}</span>`:`<small>${c.last_at?ago(c.last_at):''}</small>`}</div>`).join('')||'<p class=empty>No chats yet. Tap 💬 on a profile or post to start one.</p>'}catch(e){err(e)}}
+function chatHome(){clearTimeout(POLL);const t=(i,l,f,k)=>`<button class=ct onclick="${f}"><span>${i}</span>${l}${k?`<i class=cb id=tb_${k} style="display:none"></i>`:''}</button>`;
+ $('#app').innerHTML=head()+`<div class=ctiles>${t('🎧','Support','openSupport()','support')}${t('👥','Public Chat','openChat(1)','public')}${t('📢','Announcement','openChat(2)','announce')}${canPost()?t('➕','Create Group','newGroup()'):''}${t('🚩','Report','reportSheet()')}</div><h2>💬 Chats <button class=see onclick="findUser()">🔍 New</button></h2><div id=cl></div>`;loadChats();chatBadges()}
+async function loadChats(){try{const r=await api('chat/list');if(!$('#cl'))return;$('#cl').innerHTML=r.items.map(c=>`<div class=lr onclick="openChat(${c.id})"><div class=t>${c.photo?`<img src="${esc(c.photo)}">`:c.kind=='dm'?'👤':'👥'}${c.online?'<i class=olx></i>':''}</div><div class=b><b>${esc(c.title)}</b>${c.kind=='group'?' <span class=gb>GROUP</span>':''}<small>${c.last_from?esc(c.last_from)+': ':''}${esc(snip(c.last))}</small></div>${c.unread?`<span class=cb>${c.unread}</span>`:`<small>${c.last_at?ago(c.last_at):''}</small>`}</div>`).join('')||'<p class=empty>No chats yet. Tap 💬 on a profile or post to start one.</p>'}catch(e){err(e)}}
 async function openSupport(){try{if(isAdm())return supportInbox();const r=await api('chat/support');openChat(r.id)}catch(e){err(e)}}
 async function supportInbox(){try{const r=await api('chat/support_list');sheet(`<h3>🎧 Support inbox</h3>${r.items.map(c=>`<div class=lr onclick="closeSheet();openChat(${c.id})"><div class=t>${c.photo?`<img src="${esc(c.photo)}">`:'👤'}</div><div class=b><b>${esc(c.full_name||'User')}</b><small>${esc(snip(c.last))}</small></div>${c.unread?`<span class=cb>${c.unread}</span>`:''}</div>`).join('')||'<p class=empty>No support messages yet</p>'}`)}catch(e){err(e)}}
 async function openChat(id){clearTimeout(POLL);CH={id,last:0,info:null,bar:undefined};PI=4000;
@@ -396,6 +398,17 @@ function reportSheet(type,id){sheet(`<h3>🚩 Report</h3><p class=m style="font-
 async function sendReport(t,id){try{await api('report',{type:t,id,reason:$('#rr').value,details:$('#rd').value.trim()});closeSheet();toast('✅ Report sent to the admin')}catch(e){err(e)}}
 async function upVideoTg(f,v){try{toast('Uploading… please wait');const q=new URLSearchParams({caption:v.caption||'',phone:v.phone||'',country:v.country||'',location:v.location||''});const r=await fetch('/api/vtg?'+q,{method:'POST',headers:{'x-init-data':tg.initData},body:f});if(!r.ok)throw Object.assign(new Error('v'),{code:r.status,j:await r.json().catch(()=>({}))});closeSheet();toast('✅ Video posted');go(CUR)}catch(e){err(e)}}
 
+let CS={total:0,support:0,public:0,announce:0},LT=-1;
+function chatBadges(){document.querySelectorAll('nav button[data-k=chat]').forEach(b=>{let e=b.querySelector('.nbg');if(CS.total){if(!e){e=document.createElement('b');e.className='nbg';b.appendChild(e)}e.textContent=CS.total>99?'99+':CS.total}else if(e)e.remove()});
+ ['support','public','announce'].forEach(k=>{const e=$('#tb_'+k);if(e){e.textContent=CS[k]||'';e.style.display=CS[k]?'':'none'}})}
+async function chatSum(){try{if(!B||!CHON()||document.hidden)return;const r=await api('chat/summary');CS=r;chatBadges();const l=r.latest;
+ if(LT<0)LT=l?l.id:0;else if(l&&l.id>LT){LT=l.id;if(!(CH&&CH.id==l.chat))chatBanner(l)}
+ if(CUR=='chat'&&$('#cl')&&!CH)loadChats()}catch(e){}}
+function chatBanner(l){let e=$('#cbn');if(!e){e=document.createElement('div');e.id='cbn';document.body.appendChild(e)}
+ const ic={dm:'💬',group:'👥',support:'🎧',announce:'📢'}[l.kind]||'💬';
+ e.innerHTML=`<b>${ic} ${esc(l.title)}</b><span>${l.kind=='group'?esc(l.from)+': ':''}${esc(l.text)}</span>`;e.className='show';
+ e.onclick=()=>{e.className='';go('chat');openChat(l.chat)};try{tg.HapticFeedback.notificationOccurred('success')}catch(x){}clearTimeout(e._t);e._t=setTimeout(()=>e.className='',6000)}
+setInterval(chatSum,20000);setTimeout(chatSum,2500);document.addEventListener('visibilitychange',()=>{if(!document.hidden)chatSum()});
 let CP=null;
 function chatPic(){const i=document.createElement('input');i.type='file';i.accept='image/*';i.onchange=()=>{const f=i.files[0];if(!f)return;const im=new Image();im.onload=()=>{const k=Math.min(1,1000/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);CP=c.toDataURL('image/jpeg',.72);sheet(`<h3>📷 Send photo</h3><img src="${CP}" style="width:100%;border-radius:14px"><input id=pn maxlength=300 placeholder="Add a note (optional)"><button class=btn onclick="sendPic()">Send</button>`)};im.src=URL.createObjectURL(f)};i.click()}
 async function sendPic(){try{const n=$('#pn').value.trim(),u=await api('upload',{kind:'chat',data:CP});closeSheet();await api('chat/send',{chat:CH.id,text:u.url+(n?'\n'+n:'')});PI=4000;await chatPoll()}catch(e){err(e)}}
