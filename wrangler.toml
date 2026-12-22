@@ -19,9 +19,10 @@ crons = ["* * * * *"]          # broadcasts are sent in batches
 # Variables (BOT_TOKEN, WEBHOOK_SECRET, ADMIN_USERNAME, BOT_USERNAME, APP_SHORT_NAME)
 # are set in the Cloudflare dashboard, not here.
 
-# Videos uploaded inside the app (any size) are stored in R2.
-# Bucket names must be lowercase letters, numbers and hyphens only (no capital letters).
-# Create this bucket once: Cloudflare dashboard -> R2 -> Create bucket -> favorite-videos
-[[r2_buckets]]
-binding = "VIDEOS"
-bucket_name = "favorite-videos"
+# OPTIONAL: video storage for videos uploaded inside the app (any size).
+# Not needed for the app to work. To enable it later:
+#  1) Cloudflare dashboard -> R2 -> activate R2 and create a bucket named: favorite-videos
+#  2) remove the # from the 3 lines below and deploy
+# [[r2_buckets]]
+# binding = "VIDEOS"
+# bucket_name = "favorite-videos"
