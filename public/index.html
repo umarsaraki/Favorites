@@ -71,6 +71,14 @@ nav button.on{background:linear-gradient(#3a1a7a,#1b0a45);border:1.5px solid #8a
 .swl{display:flex;align-items:center;justify-content:space-between;color:#fff;font-size:14px;margin-top:12px}.sw{position:relative;width:46px;height:26px;flex:0 0 46px}.sw input{opacity:0;position:absolute;inset:0;width:100%;height:100%;margin:0;z-index:2}.sw i{position:absolute;inset:0;background:#ffffff33;border-radius:14px;transition:.2s}.sw i:after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.2s}.sw input:checked+i{background:var(--p)}.sw input:checked+i:after{left:23px}
 .tn{aspect-ratio:1;border-radius:12px;overflow:hidden;position:relative;background:linear-gradient(160deg,#4a1d96,#14082b);font-size:11px;padding:6px}.tn img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
 button:disabled{opacity:.5}.sg{margin-top:16px;font-weight:800;color:var(--a);font-size:16px}input[type=color]{height:44px;padding:3px}
+.ctiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:8px 0}.ctiles.c2{grid-template-columns:repeat(2,1fr)}
+.ct{background:linear-gradient(160deg,#2a0f55,#12052a);border:1.5px solid var(--a);border-radius:20px;color:#fff;font-weight:800;font-size:13px;padding:14px 4px;display:flex;flex-direction:column;align-items:center;gap:6px;box-shadow:0 0 14px #ffc93c44}.ct span{font-size:30px}
+nav button[data-k=chat]{flex:0 0 64px;height:64px;margin-top:-24px;border-radius:50%;background:linear-gradient(135deg,var(--a),#ff9f1c);color:#1a0a33;justify-content:center;box-shadow:0 0 18px #ffc93c99}
+.msgs{flex:1;min-height:0;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:6px;background:#05010b}
+.mg{max-width:82%;align-self:flex-start;background:#1b0c33;border:1px solid var(--bd);border-radius:16px 16px 16px 4px;padding:7px 10px;word-break:break-word}.mg.mine{align-self:flex-end;background:linear-gradient(135deg,#5b21b6,#3a1285);border-radius:16px 16px 4px 16px}.mg b{display:block;font-size:12px;color:var(--a)}.mg small{display:block;text-align:right;font-size:10px;color:var(--m);margin-top:2px}.mg img{max-width:100%;border-radius:10px;display:block;margin-top:4px}
+.cin{display:flex;gap:8px;padding:8px 10px max(10px,env(safe-area-inset-bottom));background:#0a0415}.cin input{margin:0;flex:1}.cin button{width:46px;border-radius:14px;background:var(--a);color:#1a0a33;font-size:20px;font-weight:900}
+.cb{background:var(--p);color:#fff;border-radius:10px;padding:1px 8px;font-size:12px;font-weight:800}
+.avs{width:36px;height:36px;border-radius:50%;object-fit:cover;background:#1b0c33;display:inline-flex;align-items:center;justify-content:center;flex:0 0 36px}
 </style></head><body>
 <div id="app"></div><div id="pv"></div><div id="sh"></div><div id="toast"></div><nav id="nav"></nav>
 <script>
@@ -88,7 +96,7 @@ function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';cl
 const err=e=>toast(e.j?.msg||(e.code==429?'⏳ Please wait a moment':e.j?.error=='pending'?'⏳ Already pending':'Something went wrong, try again'));
 function sheet(h){$('#sh').innerHTML=`<div class=box><button class=x onclick=closeSheet()>✕</button>${h}</div>`;$('#sh').classList.add('on');tg.BackButton?.show()}
 function closeSheet(){clearInterval(TMR);$('#sh').classList.remove('on');if(!inAdmin&&!$('#pv').classList.contains('on'))tg.BackButton?.hide()}
-function closePv(){$('#pv').classList.remove('on');$('#pv').innerHTML='';if(!inAdmin)tg.BackButton?.hide()}
+function closePv(){clearTimeout(POLL);CH=null;$('#pv').classList.remove('on');$('#pv').innerHTML='';if(!inAdmin)tg.BackButton?.hide();if(typeof CUR!='undefined'&&CUR=='chat'&&$('#cl'))loadChats()}
 $('#sh').onclick=e=>{if(e.target.id=='sh')closeSheet()};
 tg.BackButton?.onClick(()=>{if($('#sh').classList.contains('on'))closeSheet();else if($('#pv').classList.contains('on'))closePv();else if(inAdmin)go('profile')});
 const canPost=()=>['admin','admin2','super_admin'].includes(B.me.role),isAdm=()=>B.me.role=='admin';
@@ -105,12 +113,12 @@ async function boot(){
   try{B=await api('bootstrap')}catch(e){$('#app').innerHTML=`<p class=empty>${e.code==401?'Open this inside Telegram':e.j?.error=='banned'?'You have been banned':'Error'}</p>`;return}
   applyTheme();navRender();go(B.nav[0]?.key||'home');
   const sp=tg.initDataUnsafe?.start_param;
-  if(sp&&/^p\d+$/.test(sp))openById(+sp.slice(1));else{try{const a=(await api('ads?place=popup')).ads[0];if(a&&adOk(a))adSheet(a,'Continue ✕',closeSheet)}catch{}}
+  if(sp&&/^p\d+$/.test(sp))openById(+sp.slice(1));else if(sp&&/^g\d+$/.test(sp)&&CHON())joinG(+sp.slice(1));else{try{const a=(await api('ads?place=popup')).ads[0];if(a&&adOk(a))adSheet(a,'Continue ✕',closeSheet)}catch{}}
 }
 function applyTheme(){const s=B.settings,r=document.documentElement.style;r.setProperty('--p',s.theme_primary||'#7B2FF7');r.setProperty('--a',s.theme_accent||'#FFC93C');document.title=s.app_name}
 async function refreshBoot(){try{const n=await api('bootstrap');B={...B,...n};applyTheme();navRender();document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.k==CUR))}catch{}}
 function go(k){k=String(k||'home').toLowerCase();CUR=k;inAdmin=0;tg.BackButton?.hide();closeSheet();closePv();document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.k==k));scrollTo(0,0);
-  try{if(k=='bcmb')bcView();else if(k=='profile')profView().catch(e=>err(e));else if(k=='new'||k=='available')feedView(k);else homeView()}catch(e){toast('Could not open this page');console.error(e)}}
+  try{if(k=='bcmb')bcView();else if(k=='chat')chatHome();else if(k=='profile')profView().catch(e=>err(e));else if(k=='new'||k=='available')feedView(k);else homeView()}catch(e){toast('Could not open this page');console.error(e)}}
 /* ---------- FEED ---------- */
 function banners(page){const b=B.banners.filter(x=>x.page==page);return `<div class=ban id=ban onscroll="dots()">${b.length?b.map(x=>`<div ${x.link?`onclick="tg.openLink('${esc(x.link)}')"`:''}><img src="${esc(x.image)}"></div>`).join(''):`<div class=dflt><i>Welcome to</i><b>${esc(B.settings.app_name)}</b><small>Explore Amazing Content</small></div>`}</div>${b.length>1?`<div class=dots id=dots>${b.map((_,i)=>`<i class="${i?'':'on'}"></i>`).join('')}</div>`:''}`}
 function dots(){const e=$('#ban'),i=Math.round(e.scrollLeft/e.clientWidth);document.querySelectorAll('#dots i').forEach((d,j)=>d.classList.toggle('on',i==j))}
@@ -146,9 +154,9 @@ const fb=a=>`<button class="ghost fb" style="flex:0 0 auto" data-a="${a}" onclic
 function openPost(id){const i=ITEMS[id];if(!i)return;
   if(!VIEWED.has(id)){VIEWED.add(id);i.views=(i.views||0)+1;api('view',{id}).catch(()=>{})}
   const a=i.author_id,media=i.type=='text'?`<div class=tx>${esc(i.caption)}</div>`:`<div class=pm id=pm ${i.type=='video'?`onclick="play(${id})"`:''}><img src="/t/${id}" onerror="this.remove()">${i.type=='video'?'<span class=play>▶</span>':''}</div>`;
-  $('#pv').innerHTML=`<div class=pvh><button class=ghost style="flex:0 0 auto" onclick=closePv()>←</button>${a?`<div class=who onclick="closePv();openUser(${a})">${av(i)}<div><b>${esc(i.full_name)} ${i.is_verified?'<i class=vf>✔</i>':''}</b><small>📍 ${esc(loc(i))}</small></div></div>${a!=B.me.tg_id?fb(a):''}`:`<div class=who>${av(i)}<div><b>Private</b></div></div>`}</div>${media}
+  $('#pv').innerHTML=`<div class=pvh><button class=ghost style="flex:0 0 auto" onclick=closePv()>←</button>${a?`<div class=who onclick="closePv();openUser(${a})">${av(i)}<div><b>${esc(i.full_name)} ${i.is_verified?'<i class=vf>✔</i>':''}</b><small>📍 ${esc(loc(i))}</small></div></div>${a!=B.me.tg_id?fb(a)+chatBtn(a):''}`:`<div class=who>${av(i)}<div><b>Private</b></div></div>`}</div>${media}
   <div class=pvf>${i.type!='text'&&i.caption?`<p>${esc(i.caption)}</p>`:''}${i.phone?`<p class=phn>📞 <a href="tel:${esc(i.phone.replace(/\s/g,''))}">${esc(i.phone)}</a><button class=cp onclick="cp('${esc(i.phone)}')">Copy</button></p>`:''}${i.type=='text'&&loc(i)?`<p class=m>📍 ${esc(loc(i))}</p>`:''}
-  <div class=acts><button class=ia onclick="like(${id},this)">${i.liked?'❤️':'🤍'} <span>${K(i.likes_count)}</span></button><button class=ia onclick="comments(${id})">💬 ${K(i.comments_count)}</button><button class=ia onclick="share(${id})">${SHI} ${K(i.shares_count)}</button><span class="ia m">👁 ${K(i.views)}</span></div></div>`;
+  <div class=acts><button class=ia onclick="like(${id},this)">${i.liked?'❤️':'🤍'} <span>${K(i.likes_count)}</span></button><button class=ia onclick="comments(${id})">💬 ${K(i.comments_count)}</button><button class=ia onclick="share(${id})">${SHI} ${K(i.shares_count)}</button><span class="ia m">👁 ${K(i.views)}</span>${CHON()?`<button class=ia style="flex:0 0 44px" onclick="reportSheet('post',${id})">🚩</button>`:''}</div></div>`;
   $('#pv').classList.add('on');tg.BackButton?.show()}
 async function openById(id){try{const r=await api(`feed?tab=one&id=${id}`),i=r.items[0];if(!i)return toast('Post not found');ITEMS[id]=i;if(i.author_id)i.following?FOLL.add(i.author_id):FOLL.delete(i.author_id);openPost(id)}catch(e){err(e)}}
 function cp(t){navigator.clipboard?.writeText(t).then(()=>toast('✅ Copied'),()=>toast(t))}
@@ -162,12 +170,12 @@ function startVid(id){const pm=$('#pm');if(!pm)return;pm.onclick=null;pm.innerHT
   $('#vd').onerror=()=>{pm.innerHTML=`<div class=tx style="flex-direction:column;gap:14px;text-align:center">This video is too large to play inside the app.<button class=btn onclick="doWatch(${id})">Send it to my chat</button></div>`}}
 async function doWatch(id){try{await api('watch',{id});toast('✅ Sent to your chat');setTimeout(()=>tg.close(),900)}catch(e){err(e)}}
 async function comments(id){try{const r=await api('comments?post_id='+id);
-  sheet(`<h3>💬 Comments</h3>${r.items.map(c=>`<div class=rw><b>${c.is_private?'Private':esc(c.full_name)}</b><p>${esc(c.text)}</p></div>`).join('')||'<p class=empty>No comments yet</p>'}<input id=ct maxlength=300 placeholder="Write a comment..."><button class=btn onclick="sendC(${id})">Send</button>`)}catch(e){err(e)}}
-async function sendC(id){const t=$('#ct').value.trim();if(!t)return;try{await api('comment',{post_id:id,text:t});ITEMS[id]&&ITEMS[id].comments_count++;comments(id)}catch(e){err(e)}}
+  sheet(`<h3>💬 Comments</h3>${r.items.map(c=>`<div class=rw><b ${c.is_private||c.tg_id==B.me.tg_id||!CHON()?'':`onclick="uMenu(${c.tg_id},'${esc(c.full_name).replace(/['\\]/g,'')}',${id})" style="color:var(--a)"`}>${c.is_private?'Private':esc(c.full_name)}</b><p>${esc(c.text)}</p></div>`).join('')||'<p class=empty>No comments yet</p>'}<input id=ct maxlength=300 placeholder="Write a comment..."><button class=btn onclick="sendC(${id})">Send</button>`)}catch(e){err(e)}}
+async function sendC(id){const t=$('#ct').value.trim();if(!t)return;try{const tg2=TAGS.filter(x=>t.includes('@'+x.name)).map(x=>x.id);TAGS=[];await api('comment',{post_id:id,text:t,tags:tg2});ITEMS[id]&&ITEMS[id].comments_count++;comments(id)}catch(e){err(e)}}
 /* ---------- NOTIFICATIONS ---------- */
 async function notifs(){try{const r=await api('notifs');B.unread=0;document.querySelectorAll('.bd').forEach(e=>e.remove());
   sheet(`<h3>🔔 Notifications</h3>${r.items.map(n=>`<div class="mi ${n.is_read?'':'unr'}" onclick="nOpen(${n.post_id||0},${n.actor_id||0})">${n.actor_photo?`<img class=avs src="${esc(n.actor_photo)}">`:'<i>🔔</i>'}<div><b>${n.actor_name?esc(n.actor_name)+' ':''}${esc(n.text)}</b><small>${ago(n.created_at)}</small></div></div>`).join('')||'<p class=empty>No notifications yet</p>'}`)}catch(e){err(e)}}
-function nOpen(p,a){closeSheet();if(p)openById(p);else if(a)openUser(a)}
+function nOpen(p,a){closeSheet();if(p<0){go('chat');openChat(-p)}else if(p)openById(p);else if(a)openUser(a)}
 /* ---------- NEW POST ---------- */
 function phs(){const m=Object.fromEntries((B.settings.phone_samples||'').split(';').map(x=>x.split('=').map(y=>y.trim())));const e=$('#np_p');if(e)e.placeholder='e.g. '+(m[$('#np_k').value]||'+234 801 234 5678')}
 function newPost(){PH=null;const lim=B.quota?`<p class=m style="font-size:12px;margin-top:6px">Today: ${B.quota.d}/${B.quota.ld||'∞'} · Total: ${B.quota.t}/${B.quota.lt||'∞'}</p>`:'';
@@ -175,15 +183,15 @@ function newPost(){PH=null;const lim=B.quota?`<p class=m style="font-size:12px;m
   <div class=fg style="margin-top:8px"><div class=fl><label>🌍 Country</label><select id=np_k onchange=phs()>${CO().map(c=>`<option>${esc(c)}</option>`).join('')}</select></div><div class=fl><label>📍 Location</label><input id=np_l placeholder="City / area"></div><div class="fl w"><label>📞 Phone number</label><input id=np_p type=tel></div></div>
   <div class=up style="margin-top:10px"><img id=np_i style=display:none><button class=ghost onclick="attach()">🖼 Add a photo (optional)</button></div>
   <button class=btn onclick="doPost()">Post</button>
-  <button class=btn style="background:linear-gradient(90deg,var(--p),#a259ff);color:#fff" onclick="${B.r2?'upVideo()':'postVideoBot()'}">🎬 Upload Video</button>
-  ${B.r2?`<button class=ghost style="width:100%;margin-top:8px" onclick="postVideoBot()">Send a big video through the bot chat instead</button>`:`<p class=m style="font-size:12px;margin-top:8px">Video storage (R2) is not connected, so videos are sent through the bot chat. ${isAdm()?'Connect an R2 bucket to the Worker to upload inside the app.':''}</p>`}`);phs()}
+  <button class=btn style="background:linear-gradient(90deg,var(--p),#a259ff);color:#fff" onclick="upVideo()">🎬 Upload Video</button>
+  ${B.r2?`<button class=ghost style="width:100%;margin-top:8px" onclick="postVideoBot()">Send a big video through the bot chat instead</button>`:`<p class=m style="font-size:12px;margin-top:8px">Videos up to 49 MB upload directly in the app; bigger ones go through the bot chat. ${isAdm()?'Connect an R2 bucket to the Worker to upload inside the app.':''}</p>`}`);phs()}
 function attach(){pick(d=>{PH=d;$('#np_i').src=d;$('#np_i').style.display='block'},1280)}
 const npv=()=>({caption:$('#np_c').value.trim(),country:$('#np_k').value,location:$('#np_l').value.trim(),phone:$('#np_p').value.trim()});
 async function doPost(){const v=npv();if(!v.caption&&!PH)return toast('Add a description or a photo');try{toast('Posting…');await api('post',{...v,data:PH||undefined});closeSheet();toast('✅ Posted');go(CUR)}catch(e){err(e)}}
 async function postVideoBot(){try{await api('draft',npv());tg.openTelegramLink('https://t.me/'+B.bot)}catch(e){err(e)}}
 function vmeta(f){return new Promise(res=>{const v=document.createElement('video'),u=URL.createObjectURL(f);v.muted=true;v.playsInline=true;v.preload='metadata';v.src=u;let d=0;const fin=t=>{if(d)return;d=1;URL.revokeObjectURL(u);res({thumb:t,dur:v.duration||0})};v.onloadedmetadata=()=>{v.currentTime=Math.min(1,(v.duration||1)/3)};v.onseeked=()=>{try{const c=document.createElement('canvas'),s=Math.min(1,640/Math.max(v.videoWidth,v.videoHeight));c.width=v.videoWidth*s;c.height=v.videoHeight*s;c.getContext('2d').drawImage(v,0,0,c.width,c.height);fin(c.toDataURL('image/jpeg',.75))}catch{fin(null)}};v.onerror=()=>fin(null);setTimeout(()=>fin(null),8000)})}
 function upVideo(){const v=npv(),i=document.createElement('input');i.type='file';i.accept='video/*';i.onchange=async()=>{const f=i.files[0];if(!f)return;
-  try{toast('Preparing…');const m=await vmeta(f),it=await api('vup/init',{}),CH=8*1024*1024,n=Math.ceil(f.size/CH),parts=[],h={'x-init-data':tg.initData},qs=`key=${encodeURIComponent(it.key)}&uploadId=${encodeURIComponent(it.uploadId)}`;
+  if(!B.r2){if(f.size>49e6){toast('Video is over 49 MB, send it through the bot chat');return postVideoBot()}return upVideoTg(f,v)}try{toast('Preparing…');const m=await vmeta(f),it=await api('vup/init',{}),CH=8*1024*1024,n=Math.ceil(f.size/CH),parts=[],h={'x-init-data':tg.initData},qs=`key=${encodeURIComponent(it.key)}&uploadId=${encodeURIComponent(it.uploadId)}`;
     for(let k=0;k<n;k++){toast(`Uploading ${Math.round(k/n*100)}%…`);const r=await fetch(`/api/vup/part?${qs}&n=${k+1}`,{method:'POST',headers:h,body:f.slice(k*CH,(k+1)*CH)});if(!r.ok)throw Object.assign(new Error('part'),{code:r.status,j:{}});parts.push({partNumber:k+1,etag:(await r.json()).etag})}
     await fetch(`/api/vup/done?${qs}`,{method:'POST',headers:{...h,'content-type':'application/json'},body:JSON.stringify({parts})});
     await api('post/video',{...v,key:it.key,thumb:m.thumb,duration:m.dur});closeSheet();toast('✅ Video posted');go(CUR)}catch(e){e.code==501?(toast('Video storage is not set up yet, use the bot chat'),postVideoBot()):err(e)}};i.click()}
@@ -192,7 +200,7 @@ async function openUser(id){try{const r=await api('user?id='+id),u=r.user;if(r.f
   r.posts.forEach(p=>{ITEMS[p.id]={...p,country:u.country,pcountry:p.country,author_id:id,full_name:u.full_name,photo:u.photo,city:u.city,gender:u.gender,age:u.age,role:u.role,is_verified:u.is_verified,following:r.following}});
   sheet(`<div style="display:flex;gap:12px;align-items:center;margin-top:18px">${u.photo?`<img class=avs style="width:74px;height:74px;flex:0 0 74px" src="${esc(u.photo)}">`:'<span class=avs style="width:74px;height:74px">👤</span>'}<div><h3>${esc(u.full_name)} ${u.is_verified?'<i class=vf>✔</i>':''}</h3><span class=m>${u.username?'@'+esc(u.username)+'<br>':''}📍 ${esc([u.city,u.state,u.country].filter(Boolean).join(', '))}${u.age?'<br>'+esc(u.gender||'')+' • '+u.age+' years':''}</span></div></div>
   <p style="margin-top:8px">${esc(u.bio||'')}</p><div class=st style="grid-template-columns:repeat(3,1fr)"><div><b>${K(r.followers)}</b>Followers</div><div><b>${r.posts_count}</b>Posts</div><div><b>${K(r.likes)}</b>Likes</div></div>
-  ${u.tg_id!=B.me.tg_id?fb(u.tg_id).replace('flex:0 0 auto','width:100%;margin-top:10px'):''}
+  ${u.tg_id!=B.me.tg_id?fb(u.tg_id).replace('flex:0 0 auto','width:100%;margin-top:10px')+(CHON()?`<div class=row><button class=ghost onclick="closeSheet();dm(${u.tg_id})">💬 Chat</button><button class=ghost onclick="reportSheet('user',${u.tg_id})">🚩 Report</button></div>`:''):''}
   <div class=g3>${r.posts.map(p=>`<div class=tn onclick="closeSheet();openPost(${p.id})">${p.type=='text'?esc((p.caption||'').slice(0,60)):`<img src="/t/${p.id}" loading=lazy onerror="this.remove()">`}</div>`).join('')}</div>`)}
   catch(e){e.j?.error=='private'?toast('🔒 This profile is private'):err(e)}}
 /* ---------- BC MB ---------- */
@@ -314,7 +322,7 @@ async function saveRow(i){const m=M[AT],row=i<0?{}:L.rows[i],b={};
     if(['nav_items','banners'].includes(AT))refreshBoot()}catch(e){err(e)}}
 async function delRow(i){if(!confirm('Delete this?'))return;try{await api('admin/t/'+AT,{_del:L.rows[i][M[AT].pk]});closeSheet();$('#lr'+i).remove()}catch(e){err(e)}}
 async function appr(i,ok){try{const r=L.rows[i];await api('admin/approve',{id:r.id,ok});r.status=ok?'approved':'rejected';toast(ok?'✅ Approved':'❌ Rejected');closeSheet();$('#lr'+i).outerHTML=rowHtml(i)}catch(e){err(e)}}
-const SM=[['General'],['app_name','App name'],['tagline','Tagline (under the name)'],['theme_primary','Main color','col'],['theme_accent','Accent color','col'],['countries','Countries (comma separated)'],['phone_samples','Phone examples (Country=example; Country=example)'],['new_badge_hours','Hours a post counts as NEW','num'],
+const SM=[['Chat'],['chat_enabled','Turn Chat ON (shows the Chat tab in the middle)','sw'],['General'],['app_name','App name'],['tagline','Tagline (under the name)'],['theme_primary','Main color','col'],['theme_accent','Accent color','col'],['countries','Countries (comma separated)'],['phone_samples','Phone examples (Country=example; Country=example)'],['new_badge_hours','Hours a post counts as NEW','num'],
  ['Bot'],['start_message','Welcome message (when someone sends /start)','ta'],['menu_button_text','Open button text (next to the message box)'],['watch_button','Announcement button text'],['new_video_text','New post announcement text'],['auto_broadcast','Announce every new post to all users','sw'],['protect_content','Stop videos being saved or forwarded','sw'],['notify_dm','Also send notifications as Telegram messages','sw'],
  ['Limits'],['rate_limit_per_hour','Max actions per user per hour','num'],['rate_limit_gap_seconds','Seconds between actions','num'],['default_post_limit_day','Default posts per day for members (0 = unlimited)','num'],['default_post_limit_total','Default total posts for members (0 = unlimited)','num'],
  ['Channels'],['channels_enabled','Let users connect their channels','sw'],['channel_notify','Announce new posts in connected channels','sw'],['channel_media','Channel announcement shows the real video / photo','sw'],['channel_text','Channel announcement text ({type} and {app} are replaced)'],['view_button','Photo button text'],
@@ -322,5 +330,66 @@ const SM=[['General'],['app_name','App name'],['tagline','Tagline (under the nam
 async function setView(){try{const r=await api('admin/t/settings?page=0&all=1'),V={};r.rows.forEach(x=>V[x.key]=x.value);window.SV=V;
   $('#ad').innerHTML=SM.map(x=>x.length==1?`<div class=sg>${x[0]}</div>`:`<div class=rw>${fld([x[0],x[1],x[2]||'t'],V)}</div>`).join('')+`<button class=btn onclick="saveSet()">💾 Save settings</button>`}catch(e){err(e)}}
 async function saveSet(){let n=0;try{for(const e of document.querySelectorAll('#ad [data-k]')){const k=e.dataset.k,v=e.type=='checkbox'?(e.checked?'1':'0'):e.value;if(String(SV[k]??'')!==v){await api('admin/t/settings',{key:k,value:v});SV[k]=v;n++}}toast(n?`✅ ${n} saved`:'Nothing changed');if(n)refreshBoot()}catch(e){err(e)}}
+/* ================= CHAT ================= */
+const CHON=()=>B.settings.chat_enabled==='1';
+let CH=null,POLL=null,PI=4000,TAGS=[],FUM=null,FUT,GPH=null;
+const snip=t=>String(t||'').split('\n')[0].slice(0,50);
+const chatBtn=a=>CHON()?`<button class=ghost style="flex:0 0 auto" onclick="closePv();dm(${a})">💬</button>`:'';
+async function dm(u){try{const r=await api('chat/dm',{user:u});closeSheet();go('chat');openChat(r.id)}catch(e){e.j&&e.j.error=='private'?toast('🔒 This profile is private'):err(e)}}
+function chatHome(){clearTimeout(POLL);const t=(i,l,f)=>`<button class=ct onclick="${f}"><span>${i}</span>${l}</button>`;
+ $('#app').innerHTML=head()+`<div class=ctiles>${t('🎧','Support','openSupport()')}${t('👥','Public Chat','openChat(1)')}${t('📢','Announcement','openChat(2)')}</div><div class="ctiles c2">${canPost()?t('➕','Create Group','newGroup()'):''}${t('🚩','Report','reportSheet()')}</div><h2>💬 Chats <button class=see onclick="findUser()">🔍 New</button></h2><div id=cl></div>`;loadChats()}
+async function loadChats(){try{const r=await api('chat/list');if(!$('#cl'))return;$('#cl').innerHTML=r.items.map(c=>`<div class=lr onclick="openChat(${c.id})"><div class=t>${c.photo?`<img src="${esc(c.photo)}">`:c.kind=='dm'?'👤':'👥'}</div><div class=b><b>${esc(c.title)}</b><small>${esc(snip(c.last))}</small></div>${c.unread?`<span class=cb>${c.unread}</span>`:`<small>${c.last_at?ago(c.last_at):''}</small>`}</div>`).join('')||'<p class=empty>No chats yet. Tap 💬 on a profile or post to start one.</p>'}catch(e){err(e)}}
+async function openSupport(){try{if(isAdm())return supportInbox();const r=await api('chat/support');openChat(r.id)}catch(e){err(e)}}
+async function supportInbox(){try{const r=await api('chat/support_list');sheet(`<h3>🎧 Support inbox</h3>${r.items.map(c=>`<div class=lr onclick="closeSheet();openChat(${c.id})"><div class=t>${c.photo?`<img src="${esc(c.photo)}">`:'👤'}</div><div class=b><b>${esc(c.full_name||'User')}</b><small>${esc(snip(c.last))}</small></div>${c.unread?`<span class=cb>${c.unread}</span>`:''}</div>`).join('')||'<p class=empty>No support messages yet</p>'}`)}catch(e){err(e)}}
+async function openChat(id){clearTimeout(POLL);CH={id,last:0,info:null,bar:undefined};PI=4000;
+ $('#pv').innerHTML=`<div class=pvh><button class=ghost style="flex:0 0 auto" onclick="closePv()">←</button><div class=who id=chh onclick="chatInfo()"><b>…</b></div></div><div class=msgs id=msgs></div><div id=cbar></div>`;
+ $('#pv').classList.add('on');tg.BackButton?.show();await chatPoll(true);chatSched()}
+function chatSched(){clearTimeout(POLL);POLL=setTimeout(async()=>{if(!CH||!$('#pv').classList.contains('on'))return;if(!document.hidden)await chatPoll();chatSched()},PI)}
+async function chatPoll(first){const c=CH;if(!c)return;try{const r=await api(`chat/msgs?chat=${c.id}&after=${c.last}`);if(CH!==c)return;
+ if(r.chat){c.info=r.chat;chatHead()}c.post=r.post;const box=$('#msgs');if(!box)return;
+ const near=first||box.scrollHeight-box.scrollTop-box.clientHeight<120;
+ if(r.items.length){box.insertAdjacentHTML('beforeend',r.items.map(msgHtml).join(''));c.last=r.items[r.items.length-1].id;PI=4000;if(near)box.scrollTop=box.scrollHeight}else PI=Math.min(PI*1.4,20000);
+ chatBar()}catch(e){if(first){closePv();err(e)}}}
+const chatReload=()=>{CH.last=0;CH.bar=undefined;$('#msgs').innerHTML='';return chatPoll(true)};
+function chatHead(){const i=CH.info;$('#chh').innerHTML=`${i.photo?`<img class=avs src="${esc(i.photo)}">`:`<span class=avs>${{public:'👥',announce:'📢',support:'🎧',group:'👥',dm:'👤'}[i.kind]}</span>`}<div><b>${esc(i.title)}</b><small>${i.count?i.count+' members':''}</small></div>`}
+function chatBar(){const c=CH,b=$('#cbar');if(!b||c.bar===c.post)return;c.bar=c.post;b.innerHTML=c.post?`<div class=cin><input id=ci maxlength=1000 placeholder="Write a message…" onkeydown="if(event.key=='Enter')sendMsg()"><button onclick="sendMsg()">➤</button></div>`:`<div class=cin><p class=m style="margin:0;flex:1;text-align:center">🔒 Only admins can write here</p></div>`}
+function msgHtml(m){const body=String(m.text).split('\n').map(l=>/^\/m\/[a-f0-9]+$/.test(l)?`<img src="${l}" loading=lazy>`:esc(l)).join('<br>');const dmc=CH&&CH.info&&CH.info.kind=='dm';
+ return `<div class="mg ${m.mine?'mine':''}" onclick="msgMenu(${m.id},${m.mine?1:0})">${m.mine||dmc?'':`<b onclick="event.stopPropagation();uMenu(${m.uid||0},'${esc(m.name||'').replace(/['\\]/g,'')}')">${esc(m.name||'User')}${m.role=='admin'?' 👑':''}</b>`}${body}<small>${new Date(m.created_at*1000).toLocaleTimeString('en',{hour:'2-digit',minute:'2-digit'})}</small></div>`}
+async function sendMsg(){const i=$('#ci'),t=i.value.trim();if(!t||!CH)return;i.value='';const tags=TAGS.filter(x=>t.includes('@'+x.name)).map(x=>x.id);TAGS=[];
+ try{await api('chat/send',{chat:CH.id,text:t,tags});PI=4000;await chatPoll()}catch(e){i.value=t;e.j&&e.j.error=='private'?toast('🔒 This person is private'):err(e)}}
+function msgMenu(id,mine){const i=CH.info||{};sheet(`<h3>Message</h3>${mine?'':`<button class=ghost style="width:100%" onclick="reportSheet('message',${id})">🚩 Report</button>`}${mine||i.can_manage||isAdm()?`<button class=ghost style="width:100%;margin-top:8px" onclick="delMsg(${id})">🗑 Delete</button>`:''}`)}
+async function delMsg(id){try{await api('chat/msg_delete',{id});closeSheet();await chatReload()}catch(e){err(e)}}
+function uMenu(uid,name,pid){if(!uid||uid==B.me.tg_id)return;const n=esc(name);
+ const tag=pid!==undefined?`<button class=btn onclick="tagUser(${uid},'${n}',${pid})">🏷 Tag ${n}</button>`:(CH&&CH.info&&CH.info.kind!='dm'&&CH.post)?`<button class=btn onclick="tagChat(${uid},'${n}')">🏷 Tag ${n}</button>`:'';
+ sheet(`<h3>${n}</h3>${tag}<button class=btn style="margin-top:8px" onclick="closeSheet();dm(${uid})">💬 Chat</button><button class=ghost style="width:100%;margin-top:10px" onclick="closeSheet();openUser(${uid})">👤 Profile</button><button class=ghost style="width:100%;margin-top:8px" onclick="reportSheet('user',${uid})">🚩 Report</button>`)}
+async function tagUser(uid,name,pid){await comments(pid);TAGS.push({id:uid,name});const i=$('#ct');if(i){i.value+='@'+name+' ';i.focus()}}
+function tagChat(uid,name){closeSheet();TAGS.push({id:uid,name});const i=$('#ci');if(i){i.value+='@'+name+' ';i.focus()}}
+async function chatInfo(){const i=CH&&CH.info;if(!i)return;if(i.kind=='dm'){if(i.peer)openUser(i.peer);return}if(i.kind=='support')return;
+ try{const r=await api('chat/members?chat='+CH.id);CH.link=r.link;const m=i.can_manage,canAdd=m||(i.allow_add&&i.member);GPH=null;
+ sheet(`<h3>${esc(i.title)}</h3>${r.count?`<p class=m>${r.count} members</p>`:''}
+ ${m?`<label>Name</label><input id=gn maxlength=40 value="${esc(i.title)}"><button class=ghost style="width:100%;margin-top:8px" onclick="gPhoto()">🖼 Change photo</button><img id=gp style="display:none;width:60px;height:60px;border-radius:50%;margin-top:8px">
+ ${i.kind!='announce'?`<label class=swl>🔒 Only admins can write<span class=sw><input type=checkbox id=gl ${i.locked?'checked':''}><i></i></span></label>`:''}
+ ${i.kind=='group'?`<label class=swl>➕ Anyone can add people<span class=sw><input type=checkbox id=ga ${i.allow_add?'checked':''}><i></i></span></label>`:''}
+ <button class=btn onclick="gSave()">💾 Save</button>`:''}
+ ${i.kind=='group'?`${canAdd?`<button class=btn style="margin-top:8px" onclick="findUser(${CH.id})">➕ Add people</button>`:''}${canAdd?`<button class=ghost style="width:100%;margin-top:8px" onclick="gShare()">🔗 Share group link</button>`:''}`:''}
+ ${r.items.map(u=>`<div class=lr onclick="${u.user_id?`closeSheet();uMenu(${u.user_id},'${esc(u.full_name||'').replace(/['\\]/g,'')}')`:''}"><div class=t>${u.photo?`<img src="${esc(u.photo)}">`:'👤'}</div><div class=b><b>${esc(u.full_name||'User')}</b><small>${u.role=='owner'?'👑 Owner':''}</small></div>${m&&u.role!='owner'&&u.user_id?`<button class=ghost style="flex:0 0 auto" onclick="event.stopPropagation();gRm(${u.user_id})">✕</button>`:''}</div>`).join('')}
+ ${i.kind=='group'&&i.member&&!i.owner?`<button class=ghost style="width:100%;margin-top:12px" onclick="gLeave()">🚪 Leave group</button>`:''}
+ <button class=ghost style="width:100%;margin-top:8px" onclick="reportSheet('group',${CH.id})">🚩 Report</button>`)}catch(e){err(e)}}
+function gPhoto(){uploadImg('avatar',480,u=>{GPH=u;const g=$('#gp');g.src=u;g.style.display='block'})}
+async function gSave(){const b={chat:CH.id,title:$('#gn').value.trim()};if($('#gl'))b.locked=$('#gl').checked?1:0;if($('#ga'))b.allow_add=$('#ga').checked?1:0;if(GPH)b.photo=GPH;try{await api('chat/group/update',b);closeSheet();toast('✅ Saved');await chatReload()}catch(e){err(e)}}
+async function gRm(u){try{await api('chat/group/remove',{chat:CH.id,user:u});chatInfo()}catch(e){err(e)}}
+async function gLeave(){if(!confirm('Leave this group?'))return;try{await api('chat/group/leave',{chat:CH.id});closeSheet();closePv()}catch(e){err(e)}}
+function gShare(){tg.openTelegramLink('https://t.me/share/url?url='+encodeURIComponent(CH.link)+'&text='+encodeURIComponent('Join '+CH.info.title))}
+async function joinG(id){try{await api('chat/join',{chat:id});go('chat');openChat(id)}catch(e){toast('This group cannot be joined by link')}}
+function findUser(g){FUM=g||null;sheet(`<h3>${g?'➕ Add people':'💬 New chat'}</h3><input id=fu placeholder="Search name or @username" oninput="fuGo(this.value)"><div id=fur></div>`)}
+function fuGo(v){clearTimeout(FUT);FUT=setTimeout(async()=>{if(v.trim().length<2){$('#fur').innerHTML='';return}try{const r=await api('chat/users?s='+encodeURIComponent(v.trim()));$('#fur').innerHTML=r.items.map(u=>`<div class=lr onclick="pickU(${u.tg_id})"><div class=t>${u.photo?`<img src="${esc(u.photo)}">`:'👤'}</div><div class=b><b>${esc(u.full_name)}</b><small>${u.username?'@'+esc(u.username):''}</small></div></div>`).join('')||'<p class=empty>Nobody found</p>'}catch(e){err(e)}},350)}
+async function pickU(u){if(FUM){try{await api('chat/group/add',{chat:FUM,user:u});toast('✅ Added')}catch(e){e.j&&e.j.error=='private'?toast('🔒 This profile is private'):err(e)}}else dm(u)}
+function newGroup(){sheet(`<h3>➕ New group</h3><label>Group name</label><input id=ngn maxlength=40><button class=btn onclick="mkGroup()">Create</button>`)}
+async function mkGroup(){const t=$('#ngn').value.trim();if(!t)return toast('Write a name');try{const r=await api('chat/group/create',{title:t});closeSheet();openChat(r.id)}catch(e){err(e)}}
+const RR=['Spam','Harassment or abuse','Fake or scam','Inappropriate content','Other'];
+function reportSheet(type,id){sheet(`<h3>🚩 Report</h3><p class=m style="font-size:13px">${type?'You are reporting this '+type+'.':'Tell the admin what is wrong.'}</p><label>Reason</label><select id=rr>${RR.map(x=>`<option>${x}</option>`).join('')}</select><label>Details (optional)</label><textarea id=rd rows=3 maxlength=500></textarea><button class=btn onclick="sendReport('${type||'other'}',${id||0})">Send report</button>`)}
+async function sendReport(t,id){try{await api('report',{type:t,id,reason:$('#rr').value,details:$('#rd').value.trim()});closeSheet();toast('✅ Report sent to the admin')}catch(e){err(e)}}
+async function upVideoTg(f,v){try{toast('Uploading… please wait');const q=new URLSearchParams({caption:v.caption||'',phone:v.phone||'',country:v.country||'',location:v.location||''});const r=await fetch('/api/vtg?'+q,{method:'POST',headers:{'x-init-data':tg.initData},body:f});if(!r.ok)throw Object.assign(new Error('v'),{code:r.status,j:await r.json().catch(()=>({}))});closeSheet();toast('✅ Video posted');go(CUR)}catch(e){err(e)}}
+
 boot();
 </script></body></html>
