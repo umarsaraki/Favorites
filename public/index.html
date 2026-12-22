@@ -134,7 +134,9 @@ function vcard(i){ITEMS[i.id]=i;const tx=i.type=='text';return `<div class=card 
 function acard(i){ITEMS[i.id]=i;const tx=i.type=='text';return `<div class=card onclick="openPost(${i.id})"><div class=th style="height:215px">${tx?`<div class=txc>${esc((i.caption||'').slice(0,140))}</div>`:`<img src="/t/${i.id}" loading=lazy onerror="this.remove()">`}${i.role!='user'?'<span class=prem>👑 Premium</span>':''}<span class=flag>${FLAG[i.pcountry||i.country]||'🌍'} ${esc(i.pcountry||i.country||'')}</span><div class=ov style="flex-direction:column;align-items:stretch;gap:2px"><b>${esc(i.full_name)} ${i.is_verified?'<i class=vf>✔</i>':''}</b><small>📍 ${esc(loc(i))}</small><small>👤 ${esc(i.gender||'')}${i.age?' • '+i.age+' years':''}</small>${i.author_id?`<span class=vp onclick="event.stopPropagation();openUser(${i.author_id})">View Profile →</span>`:''}</div></div></div>`}
 const ADL={channel:'Join',website:'Visit',app:'Open',other:'Open'};
 const adCard=(a,nb)=>`<div class="card ad" style="grid-column:1/-1" onclick="adClick(${a.id})"><span class=tag>Sponsored</span>${a.image?`<img src="${esc(a.image)}" style="width:100%;max-height:160px;object-fit:cover;display:block">`:''}<div class=info><b>${esc(a.title)}</b>${esc(a.text)}${nb?'':`<button class=pb>${esc(a.button_text||ADL[a.kind]||'Open')}</button>`}</div></div>`;
-async function adClick(id){try{const r=await api('ad/click',{id});if(r.link)/^https?:\/\/t\.me\//.test(r.link)?tg.openTelegramLink(r.link):tg.openLink(r.link)}catch(e){err(e)}}
+function normLink(v){v=String(v||'').trim();if(!v)return '';if(v[0]=='@')return 'https://t.me/'+v.slice(1);if(/^(www\.)?(t|telegram)\.me\//i.test(v))return 'https://'+v.replace(/^www\./i,'');if(/^https?:\/\//i.test(v)||/^tg:\/\//i.test(v))return v;if(/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(v))return 'https://t.me/'+v;return 'https://'+v}
+function openAny(v){const l=normLink(v);if(!l)return toast('This link is not set up yet');try{/^https:\/\/t\.me\//i.test(l)?tg.openTelegramLink(l):tg.openLink(l)}catch{toast('Could not open this link')}}
+async function adClick(id){try{const r=await api('ad/click',{id});if(r.link)openAny(r.link)}catch(e){err(e)}}
 const adOk=a=>{try{const k='ad'+a.id,t=+localStorage.getItem(k)||0,c=(+a.cooldown_min||0)*60000;if(c&&Date.now()-t<c)return false;localStorage.setItem(k,Date.now());return true}catch{return true}};
 function adSheet(a,label,done){let s=+a.show_seconds||0;const two=!!a.button2_text,lab=two?a.button2_text:label; // two buttons: e.g. Join + Later
   sheet(adCard(a,two).replace('grid-column:1/-1','margin-top:22px')+(two?`<button class=btn onclick="adClick(${a.id})">${esc(a.button_text||ADL[a.kind]||'Open')}</button>`:'')+`<button class="${two?'ghost':'btn'}" id=adb disabled style="width:100%;margin-top:8px">${esc(lab)}${s>0?` (${s}s)`:''}</button>`);
@@ -174,7 +176,7 @@ function newPost(){PH=null;const lim=B.quota?`<p class=m style="font-size:12px;m
   <div class=up style="margin-top:10px"><img id=np_i style=display:none><button class=ghost onclick="attach()">🖼 Add a photo (optional)</button></div>
   <button class=btn onclick="doPost()">Post</button>
   <button class=btn style="background:linear-gradient(90deg,var(--p),#a259ff);color:#fff" onclick="${B.r2?'upVideo()':'postVideoBot()'}">🎬 Upload Video</button>
-  ${B.r2?`<button class=ghost style="width:100%;margin-top:8px" onclick="postVideoBot()">Send a big video through the bot chat instead</button>`:`<p class=m style="font-size:12px;margin-top:8px">Tap Upload Video, then send your video(s) to the bot chat.</p>`}`);phs()}
+  ${B.r2?`<button class=ghost style="width:100%;margin-top:8px" onclick="postVideoBot()">Send a big video through the bot chat instead</button>`:`<p class=m style="font-size:12px;margin-top:8px">Video storage (R2) is not connected, so videos are sent through the bot chat. ${isAdm()?'Connect an R2 bucket to the Worker to upload inside the app.':''}</p>`}`);phs()}
 function attach(){pick(d=>{PH=d;$('#np_i').src=d;$('#np_i').style.display='block'},1280)}
 const npv=()=>({caption:$('#np_c').value.trim(),country:$('#np_k').value,location:$('#np_l').value.trim(),phone:$('#np_p').value.trim()});
 async function doPost(){const v=npv();if(!v.caption&&!PH)return toast('Add a description or a photo');try{toast('Posting…');await api('post',{...v,data:PH||undefined});closeSheet();toast('✅ Posted');go(CUR)}catch(e){err(e)}}
@@ -236,7 +238,7 @@ async function profView(){
   ${row(m.is_private?'🔒':'🌍','Profile Privacy',m.is_private?'Private (your profile is hidden)':'Public','togglePriv()')}
   ${row('🏅','Membership Application','Check your membership status',"go('bcmb')",badge)}
   ${row('🛡️','Privacy Policy & Terms','Read our policies','policy()')}
-  ${B.settings.support_contact?row('🎧','Help & Support','Get help or contact us',`tg.openTelegramLink('https://t.me/${esc(B.settings.support_contact.replace('@',''))}')`):''}
+  ${B.settings.support_contact?row('🎧','Help & Support','Get help or contact us',`openAny(B.settings.support_contact)`):''}
   ${B.quota?row('📤','Post Limit',`Today: ${B.quota.d}/${B.quota.ld||'∞'} · Total: ${B.quota.t}/${B.quota.lt||'∞'}`,'void 0'):''}
   ${['admin','admin2'].includes(m.role)?row('⚙️','Admin Panel',isAdm()?'Full control':'Moderation tools','openAdmin()')+row('🧰','Classic Admin','Old version (kept as a backup)','adminView()'):''}${row('🚪','Logout','Close the app','tg.close()')}`}
 function openAdmin(){try{sessionStorage.setItem('init',tg.initData)}catch{}location.href='/admin.html'}
