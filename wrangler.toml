@@ -1,4 +1,3 @@
-
 name = "favorites"             # must match the Worker name in Cloudflare
 main = "worker.js"
 compatibility_date = "2026-01-01"
@@ -24,4 +23,3 @@ crons = ["* * * * *"]          # broadcasts are sent in batches
 # No bucket_name on purpose: Cloudflare creates the bucket automatically on the first deploy.
 [[r2_buckets]]
 binding = "VIDEOS"
-bucket_name = "favorites"
