@@ -138,7 +138,7 @@ async function api(req, env, ctx, p, q) {
     if (p === '/api/vup/done') { await mp.complete((await req.json()).parts); return J({ ok: 1 }); }
   }
   if (!admin && p !== '/api/view' && !p.startsWith('/api/chat/') && !rl(me.tg_id, S, post)) return J({ error: 'slow' }, 429); // chat has its own limiter
-  if (p !== '/api/chat/msgs') ctx.waitUntil(bump(env, 'requests'));
+  if (p !== '/api/chat/msgs' && p !== '/api/chat/summary') ctx.waitUntil(bump(env, 'requests'));
   const B = post ? await req.json().catch(() => ({})) : {};
   const D = env.DB, t = now();
 
@@ -338,10 +338,25 @@ async function api(req, env, ctx, p, q) {
         (SELECT text FROM messages WHERE chat_id=c.id AND is_deleted=0 ORDER BY id DESC LIMIT 1) last,
         (SELECT created_at FROM messages WHERE chat_id=c.id AND is_deleted=0 ORDER BY id DESC LIMIT 1) last_at,
         (SELECT COUNT(*) FROM messages m WHERE m.chat_id=c.id AND m.is_deleted=0 AND m.id>cm.last_read AND m.user_id!=?1) unread,
-        ${peerOf('c').replace('PF', 'full_name')} peer, ${peerOf('c').replace('PF', 'photo')} peer_photo, ${peerOf('c').replace('PF', 'is_private')} peer_private, ${peerOf('c').replace('PF', 'last_seen')} peer_seen
+        ${peerOf('c').replace('PF', 'full_name')} peer, ${peerOf('c').replace('PF', 'photo')} peer_photo, ${peerOf('c').replace('PF', 'is_private')} peer_private, ${peerOf('c').replace('PF', 'last_seen')} peer_seen,
+        (SELECT u.full_name FROM messages m2 JOIN users u ON u.tg_id=m2.user_id WHERE m2.chat_id=c.id AND m2.is_deleted=0 AND u.is_private=0 ORDER BY m2.id DESC LIMIT 1) last_from
         FROM chats c JOIN chat_members cm ON cm.chat_id=c.id AND cm.user_id=?1
         WHERE cm.role IN ('member','owner') ORDER BY COALESCE(last_at,c.created_at) DESC LIMIT 100`).bind(me.tg_id).all()).results;
-      return J({ items: rows.map(r => { const pv = r.peer_private && !admin; return { id: r.id, kind: r.kind, title: r.title || (pv ? 'Private user' : r.peer) || 'Chat', photo: r.kind === 'dm' ? (pv ? null : r.peer_photo) : r.photo, last: r.last, last_at: r.last_at, unread: r.unread, online: r.kind === 'dm' && (r.peer_seen || 0) > now() - 90 }; }) });
+      return J({ items: rows.map(r => { const pv = r.peer_private && !admin; return { id: r.id, kind: r.kind, title: r.title || (pv ? 'Private user' : r.peer) || 'Chat', photo: r.kind === 'dm' ? (pv ? null : r.peer_photo) : r.photo, last: r.last, last_at: r.last_at, unread: r.unread, last_from: r.kind === 'group' ? r.last_from : null, online: r.kind === 'dm' && (r.peer_seen || 0) > now() - 90 }; }) });
+    }
+    if (c === 'summary') { // unread counters + the newest unread message (who / which group) for the badge and banner
+      const adm = admin ? 1 : 0, cut = now() - 86400;
+      const [a, s2, pb, an, lt] = await D.batch([
+        D.prepare("SELECT COALESCE(SUM(cnt),0) n FROM (SELECT (SELECT COUNT(*) FROM messages m WHERE m.chat_id=cm.chat_id AND m.is_deleted=0 AND m.id>cm.last_read AND m.user_id!=?1) cnt FROM chat_members cm WHERE cm.user_id=?1 AND cm.role IN ('member','owner'))").bind(me.tg_id),
+        D.prepare("SELECT COUNT(*) n FROM messages m JOIN chats c ON c.id=m.chat_id WHERE c.kind='support' AND m.is_deleted=0 AND m.user_id!=?1 AND m.created_at>?2 AND (c.owner_id=?1 OR (?3=1 AND m.user_id=c.owner_id)) AND m.id>COALESCE((SELECT last_read FROM chat_members WHERE chat_id=c.id AND user_id=?1),0)").bind(me.tg_id, cut, adm),
+        D.prepare("SELECT COUNT(*) n FROM messages WHERE chat_id=1 AND is_deleted=0 AND user_id!=?1 AND id>COALESCE((SELECT last_read FROM chat_members WHERE chat_id=1 AND user_id=?1),(SELECT COALESCE(MAX(id),0) FROM messages WHERE chat_id=1))").bind(me.tg_id),
+        D.prepare("SELECT COUNT(*) n FROM messages WHERE chat_id=2 AND is_deleted=0 AND user_id!=?1 AND id>COALESCE((SELECT last_read FROM chat_members WHERE chat_id=2 AND user_id=?1),0)").bind(me.tg_id),
+        D.prepare(`SELECT m.id,m.chat_id,m.text,c.kind,c.title,u.full_name,u.is_private FROM messages m JOIN chats c ON c.id=m.chat_id LEFT JOIN chat_members cm ON cm.chat_id=c.id AND cm.user_id=?1 LEFT JOIN users u ON u.tg_id=m.user_id
+          WHERE m.is_deleted=0 AND m.user_id!=?1 AND ((c.kind IN ('dm','group') AND cm.role IN ('member','owner') AND m.id>cm.last_read) OR (c.kind='support' AND m.created_at>?3 AND (c.owner_id=?1 OR (?2=1 AND m.user_id=c.owner_id)) AND m.id>COALESCE(cm.last_read,0)) OR (c.kind='announce' AND m.id>COALESCE(cm.last_read,0))) ORDER BY m.id DESC LIMIT 1`).bind(me.tg_id, adm, cut)]);
+      const L = lt.results[0], who = L && (L.is_private && !admin ? 'Someone' : L.full_name || 'User');
+      const latest = L ? { id: L.id, chat: L.chat_id, kind: L.kind, title: L.kind === 'group' ? L.title : L.kind === 'support' ? (admin ? who : 'Support') : L.kind === 'announce' ? 'Announcement' : who, from: who, text: String(L.text || '').startsWith('/m/') ? '📷 Photo' : String(L.text || '').split('\n')[0].slice(0, 60) } : null;
+      const support = s2.results[0].n, announce = an.results[0].n;
+      return J({ total: a.results[0].n + support + announce, support, public: pb.results[0].n, announce, latest });
     }
     if (c === 'support') { // every person has one private support thread; only the main admin can read all of them
       let r = await D.prepare("SELECT id FROM chats WHERE kind='support' AND owner_id=?").bind(me.tg_id).first();
