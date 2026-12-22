@@ -2,6 +2,8 @@
 // Secrets: BOT_TOKEN, WEBHOOK_SECRET   Vars: ADMIN_USERNAME, APP_URL, BOT_USERNAME, BROADCAST_BATCH
 const enc = new TextEncoder();
 const J = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
+// finds the R2 bucket binding whatever name it was given (VIDEOS is the default)
+const R2 = env => env.VIDEOS || Object.values(env).find(v => v && typeof v === 'object' && typeof v.createMultipartUpload === 'function');
 const POSTERS = ['admin', 'admin2', 'super_admin'];
 const A2 = { users: ['tg_id', 'is_banned', 'is_verified', 'hide_available', 'role'], applications: ['id', 'status'], banners: ['id', 'page', 'image', 'link', 'sort_order', 'is_active'] }; // what a second admin may change (backend enforced)
 const A2_AREAS = ['users', 'applications', 'broadcast', 'banners'];
@@ -98,11 +100,11 @@ async function api(req, env, ctx, p, q) {
   const admin = me.role === 'admin';
   const post = req.method === 'POST';
   if (p.startsWith('/api/vup/')) { // chunked video upload to R2 (any size); parts are not rate limited
-    if (!env.VIDEOS) return J({ error: 'no_r2' }, 501);
+    if (!R2(env)) return J({ error: 'no_r2' }, 501);
     if (!POSTERS.includes(me.role)) return J({ error: 'forbidden' }, 403);
-    if (p === '/api/vup/init') { const key = 'v/' + crypto.randomUUID().replace(/-/g, '') + '.mp4'; const mp = await env.VIDEOS.createMultipartUpload(key, { httpMetadata: { contentType: 'video/mp4' } }); return J({ key, uploadId: mp.uploadId }); }
+    if (p === '/api/vup/init') { const key = 'v/' + crypto.randomUUID().replace(/-/g, '') + '.mp4'; const mp = await R2(env).createMultipartUpload(key, { httpMetadata: { contentType: 'video/mp4' } }); return J({ key, uploadId: mp.uploadId }); }
     const key = q.get('key') || ''; if (!/^v\/[a-f0-9]+\.mp4$/.test(key)) return J({ error: 'bad' }, 400);
-    const mp = env.VIDEOS.resumeMultipartUpload(key, q.get('uploadId'));
+    const mp = R2(env).resumeMultipartUpload(key, q.get('uploadId'));
     if (p === '/api/vup/part') { const part = await mp.uploadPart(+q.get('n'), await req.arrayBuffer()); return J({ etag: part.etag }); }
     if (p === '/api/vup/done') { await mp.complete((await req.json()).parts); return J({ ok: 1 }); }
   }
@@ -118,7 +120,7 @@ async function api(req, env, ctx, p, q) {
       D.prepare('SELECT * FROM form_fields WHERE is_active=1 ORDER BY sort_order'),
       D.prepare('SELECT COUNT(*) n FROM notifications WHERE user_id=? AND is_read=0').bind(me.tg_id)]);
     const { privacy_policy, terms, ...pub } = S;
-    return J({ settings: pub, nav: nav.results, banners: ban.results, fields: f.results, me, bot: env.BOT_USERNAME, unread: un.results[0].n, r2: !!env.VIDEOS, quota: me.role === 'super_admin' ? await quotaInfo(env, me, S) : null });
+    return J({ settings: pub, nav: nav.results, banners: ban.results, fields: f.results, me, bot: cleanName(env.BOT_USERNAME), unread: un.results[0].n, r2: !!R2(env), quota: me.role === 'super_admin' ? await quotaInfo(env, me, S) : null });
   }
   if (p === '/api/page') return J({ text: ['privacy_policy', 'terms'].includes(q.get('k')) ? S[q.get('k')] : '' });
 
@@ -260,7 +262,7 @@ async function api(req, env, ctx, p, q) {
     return J(await createPost(env, me, S, { type: 'photo', file_id: f, thumb_id: f, ...meta }));
   }
   if (p === '/api/post/video' && post) { // video uploaded from the app to R2
-    if (!poster || !env.VIDEOS) return J({ error: 'forbidden' }, 403);
+    if (!poster || !R2(env)) return J({ error: 'forbidden' }, 403);
     const qm = await quotaMsg(env, me, S); if (qm) return J({ error: 'limit', msg: qm }, 403);
     if (!/^v\/[a-f0-9]+\.mp4$/.test(B.key || '')) return J({ error: 'bad' }, 400);
     let thumb_url = null; const m = /^data:image\/jpeg;base64,(.+)$/.exec(B.thumb || '');
@@ -472,9 +474,14 @@ async function api(req, env, ctx, p, q) {
       }
       if (B._del !== undefined) await D.prepare(`DELETE FROM ${tb} WHERE ${pk}=?`).bind(B._del).run();
       else {
-        const c = await cols(env, tb), k = Object.keys(B).filter(x => c.includes(x));
-        const set = k.filter(x => x !== pk).map(x => `${x}=excluded.${x}`).join(',');
-        await D.prepare(`INSERT INTO ${tb}(${k}) VALUES(${k.map(() => '?')}) ON CONFLICT(${pk}) DO ${set ? 'UPDATE SET ' + set : 'NOTHING'}`).bind(...k.map(x => B[x])).run();
+        if (tb === 'users' && B.tg_id != null) { // the main admin account can never be demoted or banned from here
+          const t0 = await D.prepare('SELECT role FROM users WHERE tg_id=?').bind(B.tg_id).first();
+          if (t0?.role === 'admin') { delete B.role; delete B.is_banned; }
+        }
+        const c = await cols(env, tb), k = Object.keys(B).filter(x => c.includes(x)), sets = k.filter(x => x !== pk);
+        const has = B[pk] != null && await D.prepare(`SELECT 1 x FROM ${tb} WHERE ${pk}=?`).bind(B[pk]).first();
+        if (has) { if (sets.length) await D.prepare(`UPDATE ${tb} SET ${sets.map(x => x + '=?').join(',')} WHERE ${pk}=?`).bind(...sets.map(x => B[x]), B[pk]).run(); }
+        else await D.prepare(`INSERT INTO ${tb}(${k}) VALUES(${k.map(() => '?')})`).bind(...k.map(x => B[x])).run();
         if (tb === 'settings') { SC.t = 0; if (B.key === 'menu_button_text') ctx.waitUntil(applyMenu(env)); }
       }
       logA(env, ctx, me, (B._del !== undefined ? 'delete ' : 'update ') + tb, tb + ':' + (B[pk] ?? B._del ?? 'new'), JSON.stringify(B));
@@ -599,9 +606,10 @@ async function quotaMsg(env, me, S) {
 
 // ---------- channels ----------
 const appUrl = (env, S) => env.APP_URL || S.app_url || ''; // leave APP_URL empty: it is taken from /setup
+const cleanName = v => String(v || '').trim().replace(/^@/, '').replace(/^https?:\/\/t\.me\//, '').replace(/[\s/]+$/g, '');
 const deepLink = (env, id) => env.APP_SHORT_NAME
-  ? `https://t.me/${env.BOT_USERNAME}/${env.APP_SHORT_NAME}?startapp=p${id}`
-  : `https://t.me/${env.BOT_USERNAME}?startapp=p${id}`;
+  ? `https://t.me/${cleanName(env.BOT_USERNAME)}/${cleanName(env.APP_SHORT_NAME)}?startapp=p${id}`
+  : `https://t.me/${cleanName(env.BOT_USERNAME)}?startapp=p${id}`;
 const chText = (S, type) => (S.channel_text || '🔥 New {type} on {app}').replace('{type}', type).replace('{app}', S.app_name || '');
 
 async function onChannel(c, env) { // bot added to / removed from a channel
@@ -691,11 +699,11 @@ async function video(id, url, env, req) {
   const x = await env.DB.prepare('SELECT type,file_id,video_key FROM posts WHERE id=? AND is_deleted=0').bind(+id).first();
   if (!x || x.type !== 'video') return new Response('', { status: 404 });
   const range = req.headers.get('range');
-  if (x.video_key && env.VIDEOS) {
-    const head = await env.VIDEOS.head(x.video_key); if (!head) return new Response('', { status: 404 });
+  if (x.video_key && R2(env)) {
+    const head = await R2(env).head(x.video_key); if (!head) return new Response('', { status: 404 });
     const size = head.size, m = range && /bytes=(\d*)-(\d*)/.exec(range); let start = 0, end = size - 1;
     if (m) { if (m[1] !== '') { start = +m[1]; if (m[2] !== '') end = Math.min(+m[2], size - 1); } else start = Math.max(0, size - +m[2]); }
-    const o = await env.VIDEOS.get(x.video_key, { range: { offset: start, length: end - start + 1 } });
+    const o = await R2(env).get(x.video_key, { range: { offset: start, length: end - start + 1 } });
     return new Response(o.body, { status: m ? 206 : 200, headers: { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': String(end - start + 1), ...(m ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}) } });
   }
   const f = await (await tg(env, 'getFile', { file_id: x.file_id })).json();
@@ -733,7 +741,7 @@ export default {
       await env.DB.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('app_url',?)").bind(url.origin).run(); SC.t = 0;
       const r = await tg(env, 'setWebhook', { url: url.origin + '/webhook', secret_token: env.WEBHOOK_SECRET, allowed_updates: ['message', 'my_chat_member'] });
       const mb = await applyMenu(env);
-      return new Response('DB ready\n' + await r.text() + '\n' + await mb.text());
+      return new Response('DB ready\n' + await r.text() + '\n' + await mb.text() + '\nVideo storage (R2): ' + (R2(env) ? 'connected' : 'NOT connected, in-app video upload is off'));
     }
     if (p === '/webhook' && req.method === 'POST') {
       if (req.headers.get('x-telegram-bot-api-secret-token') !== env.WEBHOOK_SECRET) return new Response('forbidden', { status: 403 });
