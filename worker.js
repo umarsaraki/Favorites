@@ -174,7 +174,7 @@ async function api(req, env, ctx, p, q) {
     if (q.get('gender')) w += ` AND u.gender=?${args.push(q.get('gender'))}`;
     if (q.get('id')) w += ` AND p.id=?${args.push(+q.get('id'))}`;
     if (q.get('s')) { const n = args.push('%' + q.get('s').slice(0, 40) + '%'); w += ` AND (p.caption LIKE ?${n} OR u.full_name LIKE ?${n} OR u.username LIKE ?${n} OR u.city LIKE ?${n} OR u.country LIKE ?${n})`; }
-    const rows = (await D.prepare(`SELECT p.id,p.author_id,p.type,p.caption,p.duration,p.views,p.likes_count,p.comments_count,p.shares_count,p.created_at,p.phone,p.location,p.country pcountry,
+    const rows = (await D.prepare(`SELECT p.id,p.author_id,p.type,p.caption,p.duration,p.views,p.likes_count,p.comments_count,p.shares_count,p.created_at,p.phone,p.location,p.country pcountry,(CASE WHEN p.extra IS NULL THEN 0 ELSE json_array_length(p.extra) END) imgs,
       u.full_name,u.username,u.photo,u.country,u.state,u.city,u.gender,u.is_private,u.is_verified,u.extra,u.role,u.age,
       EXISTS(SELECT 1 FROM likes l WHERE l.post_id=p.id AND l.user_id=?1) liked,
       EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=?1 AND f.following_id=p.author_id) following
@@ -294,7 +294,9 @@ async function api(req, env, ctx, p, q) {
     const r = await sendMedia(env, S, me, 'sendPhoto', 'photo', new Blob([Uint8Array.from(atob(m[2]), c => c.charCodeAt(0))], { type: m[1] }), 'photo.jpg', { caption: '✅ Photo posted' });
     if (!r) return J({ error: 'tg' }, 502);
     const f = r.result.photo[r.result.photo.length - 1].file_id;
-    return J(await createPost(env, me, S, { type: 'photo', file_id: f, thumb_id: f, ...meta }));
+    const ex = []; // extra photos make one swipeable post (up to 5 in total)
+    for (const d of (Array.isArray(B.more) ? B.more : []).slice(0, 4)) { const mm = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(d || ''); if (!mm) continue; const rr = await sendMedia(env, S, me, 'sendPhoto', 'photo', new Blob([Uint8Array.from(atob(mm[2]), c => c.charCodeAt(0))], { type: mm[1] }), 'photo.jpg', { caption: '✅ Photo posted' }); if (rr) ex.push(rr.result.photo[rr.result.photo.length - 1].file_id); }
+    return J(await createPost(env, me, S, { type: 'photo', file_id: f, thumb_id: f, extra: ex.length ? JSON.stringify(ex) : null, ...meta }));
   }
   if (p === '/api/post/video' && post) { // video uploaded from the app to R2
     if (!poster || !R2(env)) return J({ error: 'forbidden' }, 403);
@@ -381,18 +383,18 @@ async function api(req, env, ctx, p, q) {
     }
     if (c === 'msgs') {
       const id = +q.get('chat'), after = +q.get('after') || 0, x = await chatCtx(env, me, id); if (!x || !x.read) return no();
-      const rows = (await D.prepare('SELECT m.id,m.user_id,m.text,m.created_at,u.full_name,u.photo,u.is_private,u.role,m.kind FROM messages m LEFT JOIN users u ON u.tg_id=m.user_id WHERE m.chat_id=?1 AND m.is_deleted=0 AND m.id>?2 AND m.created_at>?4 ORDER BY m.id DESC LIMIT ?3').bind(id, after, after ? 100 : 60, x.c.kind === 'support' ? now() - 86400 : 0).all()).results.reverse();
+      const rows = (await D.prepare('SELECT m.id,m.user_id,m.text,m.created_at,u.full_name,u.photo,u.is_private,u.role,m.kind,m.reply_to,(SELECT r.text FROM messages r WHERE r.id=m.reply_to) rtext,(SELECT CASE WHEN u2.is_private=1 THEN \'Private\' ELSE u2.full_name END FROM messages r2 JOIN users u2 ON u2.tg_id=r2.user_id WHERE r2.id=m.reply_to) rname FROM messages m LEFT JOIN users u ON u.tg_id=m.user_id WHERE m.chat_id=?1 AND m.is_deleted=0 AND m.id>?2 AND m.created_at>?4 AND m.user_id NOT IN (SELECT blocked_id FROM blocks WHERE user_id=?5) ORDER BY m.id DESC LIMIT ?3').bind(id, after, after ? 100 : 60, x.c.kind === 'support' ? now() - 86400 : 0, me.tg_id).all()).results.reverse();
       const items = rows.map(r => { const mine = r.user_id === me.tg_id, hide = r.is_private && !admin && !mine, sup = x.c.kind === 'support' && r.user_id !== x.c.owner_id && !admin;
-        return { id: r.id, mine, uid: hide || sup ? null : r.user_id, name: sup ? 'Support' : hide ? 'Private' : r.full_name, photo: hide || sup ? null : r.photo, role: r.role === 'admin' ? 'admin' : '', text: r.text, kind: r.kind, created_at: r.created_at }; });
+        return { id: r.id, mine, uid: hide || sup ? null : r.user_id, name: sup ? 'Support' : hide ? 'Private' : r.full_name, photo: hide || sup ? null : r.photo, role: r.role === 'admin' ? 'admin' : '', text: r.text, kind: r.kind, reply: r.reply_to ? { name: r.rname || 'User', text: String(r.rtext || '').startsWith('/m/') ? '📷 Photo' : String(r.rtext || '').split('\n')[0].slice(0, 60) } : null, created_at: r.created_at }; });
       if (rows.length) ctx.waitUntil(touch(id, rows[rows.length - 1].id));
       let chat = null;
       if (!after) {
-        let title = x.c.title, photo = x.c.photo, peer = null, count = 0;
+        let title = x.c.title, photo = x.c.photo, peer = null, count = 0, blocked = false;
         if (x.c.kind === 'group') count = (await D.prepare("SELECT COUNT(*) n FROM chat_members WHERE chat_id=? AND role IN ('member','owner')").bind(id).first()).n;
         if (x.c.kind === 'public') count = (await D.prepare('SELECT COUNT(*) n FROM users WHERE is_banned=0').first()).n;
-        if (x.c.kind === 'dm') { const o = await D.prepare('SELECT u.tg_id,u.full_name,u.photo,u.is_private FROM chat_members m JOIN users u ON u.tg_id=m.user_id WHERE m.chat_id=? AND m.user_id!=?').bind(id, me.tg_id).first(), pv = o?.is_private && !admin; title = !o ? 'Chat' : pv ? 'Private user' : o.full_name; photo = o && !pv ? o.photo : null; peer = o && !pv ? o.tg_id : null; }
+        if (x.c.kind === 'dm') { const o = await D.prepare('SELECT u.tg_id,u.full_name,u.photo,u.is_private FROM chat_members m JOIN users u ON u.tg_id=m.user_id WHERE m.chat_id=? AND m.user_id!=?').bind(id, me.tg_id).first(), pv = o?.is_private && !admin; title = !o ? 'Chat' : pv ? 'Private user' : o.full_name; photo = o && !pv ? o.photo : null; peer = o && !pv ? o.tg_id : null; if (o) blocked = !!(await D.prepare('SELECT 1 x FROM blocks WHERE user_id=? AND blocked_id=?').bind(me.tg_id, o.tg_id).first()); }
         if (x.c.kind === 'support') { if (admin && x.c.owner_id !== me.tg_id) { const o = await D.prepare('SELECT full_name,photo FROM users WHERE tg_id=?').bind(x.c.owner_id).first(); title = o?.full_name || 'User'; photo = o?.photo || null; } else title = 'Support'; }
-        chat = { id, kind: x.c.kind, title: title || 'Chat', photo, locked: x.c.locked, allow_add: x.c.allow_add, can_manage: x.manage, member: x.mem, owner: x.own, count, peer };
+        chat = { id, kind: x.c.kind, title: title || 'Chat', photo, locked: x.c.locked, allow_add: x.c.allow_add, can_manage: x.manage, member: x.mem, owner: x.own, count, peer, blocked };
       }
       let seen = 0, online = null;
       if (x.c.kind === 'dm' || x.c.kind === 'support') { const o = await D.prepare('SELECT MAX(cm.last_read) lr, MAX(u.last_seen) ls FROM chat_members cm JOIN users u ON u.tg_id=cm.user_id WHERE cm.chat_id=? AND cm.user_id!=?').bind(id, me.tg_id).first(); seen = o?.lr || 0; if (x.c.kind === 'dm' || admin) online = (o?.ls || 0) > now() - 90; }
@@ -410,8 +412,9 @@ async function api(req, env, ctx, p, q) {
       const txt = String(B.text || '').trim().slice(0, 1000); if (!txt) return no('empty', 400);
       if (!admin && !chatRL(me.tg_id)) return no('slow', 429);
       let peer = null;
-      if (x.c.kind === 'dm') { peer = await D.prepare('SELECT u.tg_id,u.is_private,u.is_banned FROM chat_members m JOIN users u ON u.tg_id=m.user_id WHERE m.chat_id=? AND m.user_id!=?').bind(x.c.id, me.tg_id).first(); if (!peer || peer.is_banned || (peer.is_private && !admin)) return no('private'); }
-      const r = await D.prepare('INSERT INTO messages(chat_id,user_id,text) VALUES(?,?,?)').bind(x.c.id, me.tg_id, txt).run();
+      if (x.c.kind === 'dm') { peer = await D.prepare('SELECT u.tg_id,u.is_private,u.is_banned FROM chat_members m JOIN users u ON u.tg_id=m.user_id WHERE m.chat_id=? AND m.user_id!=?').bind(x.c.id, me.tg_id).first(); if (!peer || peer.is_banned || (peer.is_private && !admin)) return no('private'); if (await D.prepare('SELECT 1 x FROM blocks WHERE (user_id=?1 AND blocked_id=?2) OR (user_id=?2 AND blocked_id=?1)').bind(me.tg_id, peer.tg_id).first()) return no('blocked'); }
+      const rp = B.reply ? (await D.prepare('SELECT id FROM messages WHERE id=? AND chat_id=?').bind(+B.reply, x.c.id).first())?.id || null : null;
+      const r = await D.prepare('INSERT INTO messages(chat_id,user_id,text,reply_to) VALUES(?,?,?,?)').bind(x.c.id, me.tg_id, txt, rp).run();
       ctx.waitUntil(touch(x.c.id, r.meta.last_row_id));
       if (peer) ctx.waitUntil(notify(env, ctx, S, peer.tg_id, 'chat', me.tg_id, -x.c.id, 'sent you a message 💬'));
       if (x.c.kind === 'support') {
@@ -426,10 +429,11 @@ async function api(req, env, ctx, p, q) {
       const x = await chatCtx(env, me, m.chat_id); if (!x || !x.read || !(admin || x.manage || m.user_id === me.tg_id)) return no();
       await D.prepare('UPDATE messages SET is_deleted=1 WHERE id=?').bind(+B.id).run(); return J({ ok: 1 });
     }
+    if (c === 'block' && post) { const u = +B.user; if (!u || u === me.tg_id) return no('bad', 400); if (B.on) await D.prepare('INSERT OR IGNORE INTO blocks(user_id,blocked_id) VALUES(?,?)').bind(me.tg_id, u).run(); else await D.prepare('DELETE FROM blocks WHERE user_id=? AND blocked_id=?').bind(me.tg_id, u).run(); return J({ ok: 1 }); }
     if (c === 'dm' && post) {
       const uid = +B.user; if (!uid || uid === me.tg_id) return no('bad', 400);
       const u = await D.prepare('SELECT tg_id,is_private,is_banned FROM users WHERE tg_id=?').bind(uid).first();
-      if (!u || u.is_banned) return no('none', 404); if (u.is_private && !admin) return no('private');
+      if (!u || u.is_banned) return no('none', 404); if (u.is_private && !admin) return no('private'); if (await D.prepare('SELECT 1 x FROM blocks WHERE (user_id=?1 AND blocked_id=?2) OR (user_id=?2 AND blocked_id=?1)').bind(me.tg_id, uid).first()) return no('blocked');
       const key = Math.min(uid, me.tg_id) + ':' + Math.max(uid, me.tg_id);
       let r = await D.prepare('SELECT id FROM chats WHERE dm_key=?').bind(key).first();
       if (!r) { const id = (await D.prepare("INSERT INTO chats(kind,owner_id,dm_key) VALUES('dm',?,?)").bind(me.tg_id, key).run()).meta.last_row_id; await D.batch([D.prepare("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role) VALUES(?,?,'member')").bind(id, me.tg_id), D.prepare("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role) VALUES(?,?,'member')").bind(id, uid)]); r = { id }; }
@@ -735,7 +739,7 @@ async function onUpdate(u, env) {
 
 // ---------- DATABASE: tables are created automatically (idempotent) ----------
 // To add a table/column: add it to SCHEMA (or ALTERS), then bump SCHEMA_V by 1. No manual steps.
-const SCHEMA_V = '9';
+const SCHEMA_V = '10';
 const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS settings (\n  key TEXT PRIMARY KEY,\n  value TEXT\n)",
   "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('app_name','Favorite'),\n ('tagline','Connect • Discover • Enjoy'),\n ('theme_primary','#7B2FF7'),\n ('theme_accent','#FFC93C'),\n ('new_badge_hours','24'),\n ('rate_limit_per_hour','100'),\n ('rate_limit_gap_seconds','1'),\n ('privacy_policy','Write your privacy policy here from the admin panel.'),\n ('terms','Write your terms here from the admin panel.'),\n ('support_contact','')",
@@ -777,10 +781,14 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY AUTOINCREMENT, reporter_id INTEGER, target_type TEXT, target_id INTEGER, reason TEXT, details TEXT, snapshot TEXT, status TEXT DEFAULT 'pending', created_at INTEGER DEFAULT (strftime('%s','now')))",
   "INSERT OR IGNORE INTO chats (id,kind,title,locked) VALUES (1,'public','Public Chat',0),(2,'announce','Announcements',1)",
   "INSERT OR IGNORE INTO settings (key,value) VALUES ('chat_enabled','0')",
-  "INSERT OR IGNORE INTO settings (key,value) VALUES ('storage_chat_id','')"
+  "INSERT OR IGNORE INTO settings (key,value) VALUES ('storage_chat_id','')",
+  "CREATE TABLE IF NOT EXISTS blocks (user_id INTEGER, blocked_id INTEGER, PRIMARY KEY (user_id, blocked_id))",
+  "INSERT OR IGNORE INTO settings (key,value) VALUES ('public_chat_days','30')"
 ];
 const ALTERS = [
   "ALTER TABLE messages ADD COLUMN kind TEXT",
+  "ALTER TABLE messages ADD COLUMN reply_to INTEGER",
+  "ALTER TABLE posts ADD COLUMN extra TEXT",
   "ALTER TABLE users ADD COLUMN post_limit_day INTEGER",
   "ALTER TABLE users ADD COLUMN post_limit_total INTEGER",
   "ALTER TABLE broadcasts ADD COLUMN target TEXT DEFAULT 'users'",
@@ -877,8 +885,8 @@ async function channelJob(env) {
 
 async function createPost(env, me, S, x) {
   const avail = x.is_available !== undefined ? (x.is_available ? 1 : 0) : (x.type === 'video' ? 0 : 1); // the poster's 'Available' switch decides; default: photos/descriptions yes, videos no
-  const r = await env.DB.prepare('INSERT INTO posts(author_id,type,file_id,thumb_id,caption,duration,is_available,phone,country,location,video_key,thumb_url) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-    .bind(me.tg_id, x.type, x.file_id || '', x.thumb_id || null, String(x.caption || '').slice(0, 500), x.duration || null, avail, x.phone || null, x.country || null, x.location || null, x.video_key || null, x.thumb_url || null).run();
+  const r = await env.DB.prepare('INSERT INTO posts(author_id,type,file_id,thumb_id,caption,duration,is_available,phone,country,location,video_key,thumb_url,extra) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(me.tg_id, x.type, x.file_id || '', x.thumb_id || null, String(x.caption || '').slice(0, 500), x.duration || null, avail, x.phone || null, x.country || null, x.location || null, x.video_key || null, x.thumb_url || null, x.extra || null).run();
   const id = r.meta.last_row_id;
   if (S.auto_broadcast === '1') await env.DB.prepare('INSERT INTO broadcasts(text,post_id) VALUES(?,?)').bind(S.new_video_text || '🔥 New post is out!', id).run();
   if (S.channel_notify !== '0') await env.DB.prepare("INSERT INTO broadcasts(text,post_id,target) VALUES(?,?,'channels')").bind(chText(S, x.type === 'text' ? 'post' : x.type), id).run();
@@ -922,8 +930,9 @@ async function adminList(env, tb, q) {
 
 // video streaming inside the app: /v/<postId>?d=<initData>  (R2 for uploaded videos, Telegram for older ones up to 20 MB)
 async function video(id, url, env, req) {
-  if (!await authRaw(url.searchParams.get('d') || '', env)) return new Response('', { status: 401 });
+  const au = await authRaw(url.searchParams.get('d') || '', env); if (!au) return new Response('', { status: 401 });
   await ready(env);
+  if ((await env.DB.prepare('SELECT is_banned FROM users WHERE tg_id=?').bind(au.id).first())?.is_banned) return new Response('', { status: 403 });
   const x = await env.DB.prepare('SELECT type,file_id,video_key FROM posts WHERE id=? AND is_deleted=0').bind(+id).first();
   if (!x || x.type !== 'video') return new Response('', { status: 404 });
   const range = req.headers.get('range');
@@ -945,9 +954,10 @@ async function video(id, url, env, req) {
 async function thumb(id, env, ctx, req) {
   const cache = caches.default, hit = await cache.match(req); if (hit) return hit;
   await ready(env);
-  const x = await env.DB.prepare('SELECT type,file_id,thumb_id,thumb_url FROM posts WHERE id=? AND is_deleted=0').bind(+id).first();
-  if (x?.thumb_url) return new Response(null, { status: 302, headers: { location: x.thumb_url, 'cache-control': 'public, max-age=86400' } });
-  const tid = x?.thumb_id || (x?.type === 'photo' ? x.file_id : null);
+  const x = await env.DB.prepare('SELECT type,file_id,thumb_id,thumb_url,extra FROM posts WHERE id=? AND is_deleted=0').bind(+id).first(), nn = +new URL(req.url).searchParams.get('n') || 0;
+  if (x?.thumb_url && !nn) return new Response(null, { status: 302, headers: { location: x.thumb_url, 'cache-control': 'public, max-age=86400' } });
+  let ex = []; try { ex = JSON.parse(x?.extra || '[]'); } catch {}
+  const tid = nn ? ex[nn - 1] : (x?.thumb_id || (x?.type === 'photo' ? x.file_id : null));
   if (!tid) return new Response('', { status: 404 });
   const f = await (await tg(env, 'getFile', { file_id: tid })).json();
   if (!f.ok) return new Response('', { status: 404 });
@@ -995,6 +1005,7 @@ export default {
     await ready(env);
     ctx.waitUntil(channelJob(env));
     if (now() % 3600 < 60) ctx.waitUntil(env.DB.prepare("DELETE FROM messages WHERE created_at<? AND chat_id IN (SELECT id FROM chats WHERE kind='support')").bind(now() - 86400).run()); // support chats vanish after 24h
+    if (now() % 3600 < 60) ctx.waitUntil((async () => { const d = +((await env.DB.prepare("SELECT value FROM settings WHERE key='public_chat_days'").first())?.value) || 30; await env.DB.prepare('DELETE FROM messages WHERE chat_id=1 AND created_at<?').bind(now() - d * 86400).run(); })()); // old Public Chat messages are cleaned so the database stays small
     const b = await env.DB.prepare("SELECT * FROM broadcasts WHERE status='running' AND COALESCE(target,'users')='users' ORDER BY id LIMIT 1").first();
     if (!b) return;
     const S = await settings(env), N = +env.BROADCAST_BATCH || 25;
