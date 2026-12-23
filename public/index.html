@@ -86,6 +86,41 @@ nav button[data-k=chat]{flex:0 0 64px;height:64px;margin-top:-24px;border-radius
 .tk::before{content:'✓';font-style:normal}.mg.seen .tk::before{content:'✓✓';color:#4fd1ff}
 .ct{position:relative}.ct .cb{position:absolute;top:6px;right:8px;background:#ff3b5c}nav button[data-k=chat]{position:relative}.nbg{position:absolute;top:-2px;right:-2px;background:#ff3b5c;color:#fff;border-radius:11px;min-width:22px;font-size:11px;font-weight:800;padding:2px 6px;border:2px solid #0d0420}
 #cbn{position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:10px;right:10px;z-index:99;background:linear-gradient(160deg,#2a0f55,#12052a);border:1.5px solid #ffd35a;border-radius:16px;padding:10px 14px;box-shadow:0 0 16px #ffc93c88;display:none;flex-direction:column;gap:2px}#cbn.show{display:flex}#cbn b{color:var(--a)}#cbn span{font-size:13px;color:#fff;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* ===== gold & purple theme layer ===== */
+header{position:relative;margin:0 -12px;padding:14px 12px 10px;background:radial-gradient(120% 150% at 50% -50%,#7b2ff7aa,transparent 62%),linear-gradient(180deg,#1b084299,transparent)}
+header:after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:linear-gradient(90deg,transparent,#ffd35a,transparent)}
+.logo{font-size:36px;filter:drop-shadow(0 0 10px #ffc93c)}h2{text-shadow:0 0 12px #7b2ff7}
+.card,.pc,.mi,.st div,.fl,.band,.search{border-color:#ffd35a88;box-shadow:0 0 12px #ffc93c44,inset 0 0 18px #7b2ff733}
+.mi{background:linear-gradient(90deg,#241046,#120824)}.mi>span:last-child{width:30px;height:30px;flex:0 0 30px;border-radius:50%;background:linear-gradient(135deg,#ffd35a,#ff9f1c);color:#1a0a33;font-weight:900;font-size:20px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 10px #ffc93c88}
+.pc{background:radial-gradient(90% 120% at 100% 0,#7b2ff755,transparent 60%),linear-gradient(120deg,#1d0b3d,#0d0420)}.pc h3{font-size:22px}
+.pc .av{border:4px solid #ffd35a;box-shadow:0 0 0 3px #7b2ff7,0 0 22px #ffc93c99}
+.role{background:linear-gradient(90deg,#2a1450,#120626);border-color:#ffd35a;box-shadow:0 0 10px #ffc93c66}.role:before{content:"👑 "}
+.st b{color:#ffd35a;text-shadow:0 0 8px #ffc93c88}.pc+.st div:nth-child(1):before{content:"🖼️";display:block;font-size:20px}.pc+.st div:nth-child(2):before{content:"👥";display:block;font-size:20px}.pc+.st div:nth-child(3):before{content:"📊";display:block;font-size:20px}
+.btn{border:1.5px solid #fff4;box-shadow:0 0 22px #ffc93c88,inset 0 2px 0 #fff7}
+nav{border-color:#ffd35a99;box-shadow:0 0 22px #7b2ff7aa,0 0 10px #ffc93c55}nav button.on{border-color:#ffd35a;box-shadow:0 0 14px #ffc93caa}
+.box{border-top:2px solid #ffd35a;box-shadow:0 -6px 30px #7b2ff777}
+input:focus,select:focus,textarea:focus{outline:0;border-color:#ffd35a;box-shadow:0 0 10px #ffc93c55}
+.nph{display:flex;align-items:center;gap:10px;padding:max(10px,env(safe-area-inset-top)) 12px 10px;background:radial-gradient(120% 160% at 50% -60%,#7b2ff7bb,transparent 60%);border-bottom:1px solid #ffd35a55}.nph h2{margin:0;flex:1;text-align:center;font-size:22px}
+.npb{width:44px;height:44px;border-radius:50%;border:2px solid #ffd35a;background:#000a;color:#fff;font-size:22px;box-shadow:0 0 12px #ffc93c66}
+.npbody{flex:1;overflow:auto;padding:12px 12px max(24px,env(safe-area-inset-bottom))}
+.npt{display:flex;gap:8px;align-items:stretch;padding:8px;border:1.5px solid #ffd35a66;border-radius:24px;background:#12072acc}
+.npt button{flex:1;display:flex;gap:8px;align-items:center;background:#1a0b33;border:1.5px solid #5b2db3;border-radius:18px;padding:9px;color:#fff;font-weight:800;text-align:left;font-size:14px}.npt button span{font-size:24px}.npt button small{display:block;font-weight:500;color:#e9ddff;font-size:11px}
+.npt button.act{background:linear-gradient(135deg,#7b2ff7,#4b1aa8);border-color:#c9a2ff;box-shadow:0 0 14px #7b2ff7aa}.npt .npadd{flex:0 0 auto;background:transparent;border-color:#ffd35a;color:#ffd35a;box-shadow:0 0 10px #ffc93c44}
+.npe{margin-top:12px;border:2px dashed #ffd35a88;border-radius:22px;padding:40px 10px;text-align:center;font-weight:800;background:#10062388;box-shadow:inset 0 0 24px #7b2ff733}.npe span{display:block;font-size:46px}.npe small{display:block;font-weight:500;color:var(--m);margin-top:4px}
+.npg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}.npi{position:relative;aspect-ratio:1;border-radius:16px;overflow:hidden;border:1.5px solid #ffd35a;box-shadow:0 0 12px #ffc93c55}.npi img{width:100%;height:100%;object-fit:cover}
+.npi button,.npvd button{position:absolute;top:6px;right:6px;width:30px;height:30px;border-radius:50%;background:#000c;border:1.5px solid #ffd35a;color:#fff}
+.npvd{position:relative;margin-top:12px;border:2px solid #ffd35a;border-radius:22px;overflow:hidden;box-shadow:0 0 20px #ffc93c66,0 0 0 4px #7b2ff733;background:#000}.npvd video{width:100%;max-height:48vh;display:block;background:#000}
+.npd{margin-top:12px;border:1.5px solid #ffd35a88;border-radius:22px;padding:12px;background:#12072acc;box-shadow:0 0 16px #7b2ff744}.npdh{display:flex;gap:10px;align-items:center;margin-bottom:8px}.npdh span{font-size:28px}.npdh small{display:block;color:var(--m)}
+.npav{display:flex;align-items:center;justify-content:space-between}.npav label small{display:block;font-weight:500;color:var(--m)}
+.npgo{width:100%;margin-top:14px;padding:16px;border-radius:30px;font-size:20px;font-weight:900;color:#1a0a33;background:linear-gradient(90deg,#ffd35a,#ff9f1c);border:2px solid #fff6;box-shadow:0 0 26px #ffc93caa,inset 0 3px 0 #fff8}
+.chd{display:flex;align-items:center;gap:10px;padding:max(14px,env(safe-area-inset-top)) 0 8px;position:relative}.chd h1{flex:1;font-size:28px;font-weight:900}.chd .cr{font-size:44px;filter:drop-shadow(0 0 10px #ffc93c)}
+.cmn{position:absolute;right:0;top:68px;z-index:30;background:linear-gradient(160deg,#2a0f55,#12052a);border:1.5px solid #ffd35a;border-radius:16px;padding:6px;min-width:200px;box-shadow:0 0 18px #ffc93c88}.cmn button{display:flex;gap:10px;align-items:center;width:100%;background:0;color:#fff;font-weight:700;font-size:15px;padding:13px 12px;border-radius:12px;text-align:left}.cmn button+button{border-top:1px solid #ffd35a33}
+#cmo{position:fixed;inset:0;z-index:29;display:none}
+.cbar2{display:flex;align-items:center;gap:10px;margin:16px 0 8px;padding:8px 8px 8px 16px;border:1.5px solid #ffd35a;border-radius:28px;background:linear-gradient(90deg,#3a1585,#12052a);box-shadow:0 0 14px #ffc93c66}.cbar2 b{flex:1;color:#ffd35a;font-size:24px}.cbar2 span{font-size:28px}.cbar2 button{width:46px;height:46px;border-radius:50%;border:2px solid #ffd35a;background:#0008;color:#ffd35a;font-size:20px}
+.ctiles .ct{padding:20px 4px 14px;font-size:15px;border-radius:26px}.ctiles .ct span{font-size:50px}
+#cl .lr{padding:10px 12px}#cl .lr .t{width:58px;height:58px;flex:0 0 58px;border-radius:50%;border:3px solid #ffd35a;box-shadow:0 0 10px #ffc93c88;font-size:26px;display:flex;align-items:center;justify-content:center}#cl .lr .t img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+#cl .lr b{font-size:18px}.cr2{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+#cl .cb{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;padding:0;background:linear-gradient(135deg,#a259ff,#6a1fd6);box-shadow:0 0 8px #a259ff}
 </style></head><body>
 <div id="app"></div><div id="pv"></div><div id="sh"></div><div id="toast"></div><nav id="nav"></nav>
 <script>
@@ -185,23 +220,40 @@ async function notifs(){try{const r=await api('notifs');B.unread=0;document.quer
 function nOpen(p,a){closeSheet();if(p<0){go('chat');openChat(-p)}else if(p)openById(p);else if(a)openUser(a)}
 /* ---------- NEW POST ---------- */
 function phs(){const m=Object.fromEntries((B.settings.phone_samples||'').split(';').map(x=>x.split('=').map(y=>y.trim())));const e=$('#np_p');if(e)e.placeholder='e.g. '+(m[$('#np_k').value]||'+234 801 234 5678')}
-function newPost(){PH=null;const lim=B.quota?`<p class=m style="font-size:12px;margin-top:6px">Today: ${B.quota.d}/${B.quota.ld||'∞'} · Total: ${B.quota.t}/${B.quota.lt||'∞'}</p>`:'';
-  sheet(`<h3>＋ New Post</h3>${lim}<label>Description</label><textarea id=np_c rows=3 maxlength=500 placeholder="Write a description…"></textarea>
-  <div class=fg style="margin-top:8px"><div class=fl><label>🌍 Country</label><select id=np_k onchange=phs()>${CO().map(c=>`<option>${esc(c)}</option>`).join('')}</select></div><div class=fl><label>📍 Location</label><input id=np_l placeholder="City / area"></div><div class="fl w"><label>📞 Phone number</label><input id=np_p type=tel></div></div>
-  <div class=up style="margin-top:10px"><img id=np_i style=display:none><button class=ghost onclick="attach()">🖼 Add a photo (optional)</button></div>
-  <button class=btn onclick="doPost()">Post</button>
-  <button class=btn style="background:linear-gradient(90deg,var(--p),#a259ff);color:#fff" onclick="upVideo()">🎬 Upload Video</button>
-  ${B.r2?`<button class=ghost style="width:100%;margin-top:8px" onclick="postVideoBot()">Send a big video through the bot chat instead</button>`:`<p class=m style="font-size:12px;margin-top:8px">Videos up to 49 MB upload directly in the app; bigger ones go through the bot chat. ${isAdm()?'Connect an R2 bucket to the Worker to upload inside the app.':''}</p>`}`);phs()}
-function attach(){pick(d=>{PH=d;$('#np_i').src=d;$('#np_i').style.display='block'},1280)}
-const npv=()=>({caption:$('#np_c').value.trim(),country:$('#np_k').value,location:$('#np_l').value.trim(),phone:$('#np_p').value.trim()});
-async function doPost(){const v=npv();if(!v.caption&&!PH)return toast('Add a description or a photo');try{toast('Posting…');await api('post',{...v,data:PH||undefined});closeSheet();toast('✅ Posted');go(CUR)}catch(e){err(e)}}
-async function postVideoBot(){try{await api('draft',npv());tg.openTelegramLink('https://t.me/'+B.bot)}catch(e){err(e)}}
+/* ---------- NEW POST (full page) ---------- */
+let NPM=null;
+const npv=()=>({caption:(($('#np_c')||{}).value||'').trim(),country:($('#np_k')||{}).value||'',location:(($('#np_l')||{}).value||'').trim(),phone:(($('#np_p')||{}).value||'').trim(),avail:$('#np_a')?($('#np_a').checked?1:0):1});
+function newPost(){NPM={mode:'photo',photos:[],file:null,url:null,busy:0,f:{}};tg.BackButton?.show();$('#pv').classList.add('on');npRender()}
+function npRender(){const n=NPM,f=n.f,m=B.me,lim=B.quota?`<p class=m style="text-align:center;font-size:12px;margin-top:8px">Today: ${B.quota.d}/${B.quota.ld||'∞'} · Total: ${B.quota.t}/${B.quota.lt||'∞'}</p>`:'';
+ const pvw=n.mode=='photo'?(n.photos.length?`<div class=npg>${n.photos.map((p,i)=>`<div class=npi><img src="${p}"><button onclick="npDel(${i})">✕</button></div>`).join('')}</div>`:`<div class=npe onclick="npAdd()"><span>📷</span>Tap to add a photo<small>Up to 5 photos</small></div>`):(n.url?`<div class=npvd><video src="${n.url}" controls playsinline preload=metadata></video><button onclick="npDel()">✕</button></div>`:`<div class=npe onclick="npAdd()"><span>🎬</span>Tap to choose a video<small>You can preview it here before posting</small></div>`);
+ $('#pv').innerHTML=`<div class=nph><button class=npb onclick="closePv()">←</button><h2>New Post</h2><span style="width:44px"></span></div><div class=npbody>
+ <div class=npt><button class="${n.mode=='photo'?'act':''}" onclick="npMode('photo')"><span>📷</span><div>Photo<small>(Up to 5)</small></div></button><button class="${n.mode=='video'?'act':''}" onclick="npMode('video')"><span>🎬</span><div>Video<small>(Up to 1)</small></div></button><button class=npadd onclick="npAdd()">＋ Add More</button></div>
+ ${pvw}
+ <div class=npd><div class=npdh><span>ℹ️</span><div><b>Optional Details</b><small>Add more information if you want</small></div></div><div class=fg>
+ <div class=fl><label>🌍 Country</label><select id=np_k onchange=phs()>${CO().map(c=>`<option ${c==(f.country||m.country)?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
+ <div class=fl><label>📍 Location</label><input id=np_l value="${esc(f.location!=null?f.location:(m.city||''))}" placeholder="City / area"></div>
+ <div class=fl><label>📞 Phone</label><input id=np_p type=tel value="${esc(f.phone!=null?f.phone:(m.phone||''))}"></div>
+ <div class="fl npav"><label>✅ Available<small>Show to others</small></label><span class=sw><input type=checkbox id=np_a ${f.avail===0?'':'checked'}><i></i></span></div>
+ <div class="fl w"><label>💬 Description (Optional)</label><textarea id=np_c rows=3 maxlength=500 placeholder="Add a caption or description…" oninput="$('#npn').textContent=this.value.length+'/500'">${esc(f.caption||'')}</textarea><small id=npn class=m style="display:block;text-align:right">${(f.caption||'').length}/500</small></div></div></div>${lim}
+ <button class=npgo onclick="npPost()">➤ Post Now</button></div>`;phs()}
+function npSave(){NPM.f=npv()}
+function npMode(k){npSave();NPM.mode=k;npRender()}
+function npAdd(){npSave();const n=NPM;if(n.mode=='photo'){if(n.photos.length>=5)return toast('Up to 5 photos');pick(d=>{n.photos.push(d);npRender()},1280)}else{const i=document.createElement('input');i.type='file';i.accept='video/*';i.onchange=()=>{const f=i.files[0];if(!f)return;if(n.url)URL.revokeObjectURL(n.url);n.file=f;n.url=URL.createObjectURL(f);npRender()};i.click()}}
+function npDel(i){npSave();const n=NPM;if(n.mode=='photo')n.photos.splice(i,1);else{if(n.url)URL.revokeObjectURL(n.url);n.file=n.url=null}npRender()}
+async function npPost(){const n=NPM;if(n.busy)return;npSave();const v=n.f;
+ try{if(n.mode=='photo'){if(!v.caption&&!n.photos.length)return toast('Add a photo or a description');n.busy=1;const L=n.photos.length||1;for(let i=0;i<L;i++){toast(L>1?`Posting ${i+1}/${L}…`:'Posting…');await api('post',{...v,data:n.photos[i]})}}
+  else{if(!n.file)return toast('Choose a video first');n.busy=1;if(!await npVideo(n.file,v)){n.busy=0;return}}
+  closePv();toast('✅ Posted');go(CUR)}catch(e){n.busy=0;e.code==501?(toast('Video storage is not set up yet, use the bot chat'),postVideoBot()):err(e)}}
+async function postVideoBot(){try{const v=npv();await api('draft',{...v});tg.openTelegramLink('https://t.me/'+B.bot)}catch(e){err(e)}}
+async function npVideo(f,v){
+ if(!B.r2){if(f.size>49e6){toast('Video is over 49 MB, sending it through the bot chat');await postVideoBot();return false}
+  toast('Uploading… please wait');const q=new URLSearchParams({caption:v.caption,phone:v.phone,country:v.country,location:v.location,avail:v.avail});
+  const r=await fetch('/api/vtg?'+q,{method:'POST',headers:{'x-init-data':tg.initData},body:f});if(!r.ok)throw Object.assign(new Error('v'),{code:r.status,j:await r.json().catch(()=>({}))});return true}
+ toast('Preparing…');const m=await vmeta(f),it=await api('vup/init',{}),CK=8*1024*1024,n=Math.ceil(f.size/CK),parts=[],h={'x-init-data':tg.initData},qs=`key=${encodeURIComponent(it.key)}&uploadId=${encodeURIComponent(it.uploadId)}`;
+ for(let k=0;k<n;k++){toast(`Uploading ${Math.round(k/n*100)}%…`);const r=await fetch(`/api/vup/part?${qs}&n=${k+1}`,{method:'POST',headers:h,body:f.slice(k*CK,(k+1)*CK)});if(!r.ok)throw Object.assign(new Error('part'),{code:r.status,j:{}});parts.push({partNumber:k+1,etag:(await r.json()).etag})}
+ await fetch(`/api/vup/done?${qs}`,{method:'POST',headers:{...h,'content-type':'application/json'},body:JSON.stringify({parts})});
+ await api('post/video',{...v,key:it.key,thumb:m.thumb,duration:m.dur});return true}
 function vmeta(f){return new Promise(res=>{const v=document.createElement('video'),u=URL.createObjectURL(f);v.muted=true;v.playsInline=true;v.preload='metadata';v.src=u;let d=0;const fin=t=>{if(d)return;d=1;URL.revokeObjectURL(u);res({thumb:t,dur:v.duration||0})};v.onloadedmetadata=()=>{v.currentTime=Math.min(1,(v.duration||1)/3)};v.onseeked=()=>{try{const c=document.createElement('canvas'),s=Math.min(1,640/Math.max(v.videoWidth,v.videoHeight));c.width=v.videoWidth*s;c.height=v.videoHeight*s;c.getContext('2d').drawImage(v,0,0,c.width,c.height);fin(c.toDataURL('image/jpeg',.75))}catch{fin(null)}};v.onerror=()=>fin(null);setTimeout(()=>fin(null),8000)})}
-function upVideo(){const v=npv(),i=document.createElement('input');i.type='file';i.accept='video/*';i.onchange=async()=>{const f=i.files[0];if(!f)return;
-  if(!B.r2){if(f.size>49e6){toast('Video is over 49 MB, send it through the bot chat');return postVideoBot()}return upVideoTg(f,v)}try{toast('Preparing…');const m=await vmeta(f),it=await api('vup/init',{}),CH=8*1024*1024,n=Math.ceil(f.size/CH),parts=[],h={'x-init-data':tg.initData},qs=`key=${encodeURIComponent(it.key)}&uploadId=${encodeURIComponent(it.uploadId)}`;
-    for(let k=0;k<n;k++){toast(`Uploading ${Math.round(k/n*100)}%…`);const r=await fetch(`/api/vup/part?${qs}&n=${k+1}`,{method:'POST',headers:h,body:f.slice(k*CH,(k+1)*CH)});if(!r.ok)throw Object.assign(new Error('part'),{code:r.status,j:{}});parts.push({partNumber:k+1,etag:(await r.json()).etag})}
-    await fetch(`/api/vup/done?${qs}`,{method:'POST',headers:{...h,'content-type':'application/json'},body:JSON.stringify({parts})});
-    await api('post/video',{...v,key:it.key,thumb:m.thumb,duration:m.dur});closeSheet();toast('✅ Video posted');go(CUR)}catch(e){e.code==501?(toast('Video storage is not set up yet, use the bot chat'),postVideoBot()):err(e)}};i.click()}
 /* ---------- USER PROFILE ---------- */
 async function openUser(id){try{const r=await api('user?id='+id),u=r.user;if(r.following)FOLL.add(id);else FOLL.delete(id);
   r.posts.forEach(p=>{ITEMS[p.id]={...p,country:u.country,pcountry:p.country,author_id:id,full_name:u.full_name,photo:u.photo,city:u.city,gender:u.gender,age:u.age,role:u.role,is_verified:u.is_verified,following:r.following}});
@@ -344,8 +396,11 @@ const snip=t=>{const l=String(t||'').split('\n')[0];return /^\/m\//.test(l)?'�
 const chatBtn=a=>CHON()?`<button class=ghost style="flex:0 0 auto" onclick="closePv();dm(${a})">💬</button>`:'';
 async function dm(u){try{const r=await api('chat/dm',{user:u});closeSheet();go('chat');openChat(r.id)}catch(e){e.j&&e.j.error=='private'?toast('🔒 This profile is private'):err(e)}}
 function chatHome(){clearTimeout(POLL);const t=(i,l,f,k)=>`<button class=ct onclick="${f}"><span>${i}</span>${l}${k?`<i class=cb id=tb_${k} style="display:none"></i>`:''}</button>`;
- $('#app').innerHTML=head()+`<div class=ctiles>${t('🎧','Support','openSupport()','support')}${t('👥','Public Chat','openChat(1)','public')}${t('📢','Announcement','openChat(2)','announce')}${canPost()?t('➕','Create Group','newGroup()'):''}${t('🚩','Report','reportSheet()')}</div><h2>💬 Chats <button class=see onclick="findUser()">🔍 New</button></h2><div id=cl></div>`;loadChats();chatBadges()}
-async function loadChats(){try{const r=await api('chat/list');if(!$('#cl'))return;$('#cl').innerHTML=r.items.map(c=>`<div class=lr onclick="openChat(${c.id})"><div class=t>${c.photo?`<img src="${esc(c.photo)}">`:c.kind=='dm'?'👤':'👥'}${c.online?'<i class=olx></i>':''}</div><div class=b><b>${esc(c.title)}</b>${c.kind=='group'?' <span class=gb>GROUP</span>':''}<small>${c.last_from?esc(c.last_from)+': ':''}${esc(snip(c.last))}</small></div>${c.unread?`<span class=cb>${c.unread}</span>`:`<small>${c.last_at?ago(c.last_at):''}</small>`}</div>`).join('')||'<p class=empty>No chats yet. Tap 💬 on a profile or post to start one.</p>'}catch(e){err(e)}}
+ $('#app').innerHTML=`<div class=chd><button class=npb onclick="go('home')">←</button><span class=cr>👑</span><h1>Chat</h1><button class=npb onclick="chatMenu()">⋮</button><div id=cmn class=cmn style="display:none">${canPost()?`<button onclick="chatMenu();newGroup()">➕ Create Group</button>`:''}<button onclick="chatMenu();reportSheet()">🚩 Report</button></div></div><div id=cmo onclick="chatMenu()"></div>
+ <div class=ctiles>${t('🎧','Support','openSupport()','support')}${t('👥','Public Chat','openChat(1)','public')}${t('📢','Announcement','openChat(2)','announce')}</div>
+ <div class=cbar2><span>💬</span><b>Chats</b><button onclick="findUser()">🔍</button></div><div id=cl></div>`;loadChats();chatBadges()}
+function chatMenu(){const m=$('#cmn'),o=$('#cmo'),on=m.style.display=='block';m.style.display=on?'none':'block';o.style.display=on?'none':'block'}
+async function loadChats(){try{const r=await api('chat/list');if(!$('#cl'))return;$('#cl').innerHTML=r.items.map(c=>`<div class=lr onclick="openChat(${c.id})"><div class=t>${c.photo?`<img src="${esc(c.photo)}">`:c.kind=='dm'?'👤':'👥'}${c.online?'<i class=olx></i>':''}</div><div class=b><b>${esc(c.title)}</b>${c.kind=='group'?' <span class=gb>GROUP</span>':''}<small>${c.last_from?esc(c.last_from)+': ':''}${esc(snip(c.last))}</small></div><div class=cr2><small>${c.last_at?ago(c.last_at):''}</small>${c.unread?`<span class=cb>${c.unread}</span>`:''}</div></div>`).join('')||'<p class=empty>No chats yet. Tap 💬 on a profile or post to start one.</p>'}catch(e){err(e)}}
 async function openSupport(){try{if(isAdm())return supportInbox();const r=await api('chat/support');openChat(r.id)}catch(e){err(e)}}
 async function supportInbox(){try{const r=await api('chat/support_list');sheet(`<h3>🎧 Support inbox</h3>${r.items.map(c=>`<div class=lr onclick="closeSheet();openChat(${c.id})"><div class=t>${c.photo?`<img src="${esc(c.photo)}">`:'👤'}</div><div class=b><b>${esc(c.full_name||'User')}</b><small>${esc(snip(c.last))}</small></div>${c.unread?`<span class=cb>${c.unread}</span>`:''}</div>`).join('')||'<p class=empty>No support messages yet</p>'}`)}catch(e){err(e)}}
 async function openChat(id){clearTimeout(POLL);CH={id,last:0,info:null,bar:undefined};PI=4000;
