@@ -55,7 +55,7 @@ label{display:block;font-size:12px;color:var(--m);margin:12px 0 4px}.sw{display:
 .pv{max-width:100%;max-height:360px;border-radius:14px;display:block;margin:auto;background:#000}.kv{display:grid;grid-template-columns:130px 1fr;gap:6px 10px;font-size:13px}.kv span:nth-child(odd){color:var(--m)}
 #scrim{display:none}
 @media(max-width:900px){#shell{grid-template-columns:1fr}aside{position:fixed;left:0;top:0;width:270px;transform:translateX(-105%);transition:.25s}aside.open{transform:none}#scrim.on{display:block;position:fixed;inset:0;background:#000a;z-index:25}.menu{display:block}.foot{left:0}.me span.nm{display:none}main{padding:0 12px 90px}.qa{grid-template-columns:1fr 1fr}.kv{grid-template-columns:100px 1fr}}
-</style></head><body>
+.card{border-color:#ffd35a55;box-shadow:0 0 12px #7b2ff733}</style></head><body>
 <div id="shell"><aside id="side"></aside><div id="scrim" onclick="drawer(0)"></div>
 <main><div class="top"><button class="menu" onclick="drawer(1)">☰</button><div class="sb"><span>🔍</span><input id="gs" placeholder="Search users, posts…" enterkeyhint="search"></div><button class="bell" id="bell" onclick="go('/applications')">🔔</button><div class="me" id="me"></div></div>
 <section id="view"></section></main>
@@ -290,7 +290,7 @@ R.reports=async()=>{const r=await api('admin/reports?status='+RS+'&limit=30'),c=
 async function rSet(id,s){try{await api('admin/report_set',{id,status:s});R.reports()}catch(e){err(e)}}
 async function rDelMsg(id){if(!confirm('Delete this message?'))return;try{await api('chat/msg_delete',{id});toast('Deleted')}catch(e){err(e)}}
 /* ============ SETTINGS ============ */
-const SG=[['Storage','🗄️',[['storage_chat_id','Storage channel ID (private channel where the bot is admin, e.g. -1001234567890). Videos and photos are kept there so they never expire.']]],['Chat','💬',[['chat_enabled','Turn Chat ON (shows the Chat tab in the middle of the app)','sw']]],['General','🏷️',[['app_name','Application name'],['tagline','Tagline'],['start_message','Start message (when someone sends /start)','ta'],['countries','Countries (comma separated)'],['phone_samples','Phone examples (Country=example; Country=example)']]],
+const SG=[['Storage','🗄️',[['storage_chat_id','Storage channel ID (private channel where the bot is admin, e.g. -1001234567890). Videos and photos are kept there so they never expire.']]],['Chat','💬',[['chat_enabled','Turn Chat ON (shows the Chat tab in the middle of the app)','sw'],['public_chat_days','Keep Public Chat messages for how many days (older ones are deleted)','num']]],['General','🏷️',[['app_name','Application name'],['tagline','Tagline'],['start_message','Start message (when someone sends /start)','ta'],['countries','Countries (comma separated)'],['phone_samples','Phone examples (Country=example; Country=example)']]],
  ['Appearance','🎨',[['theme_primary','Primary theme color','col'],['theme_accent','Accent color','col']]],
  ['Security & Rate Limits','🔐',[['rate_limit_per_hour','Requests per hour (per user)','num'],['rate_limit_gap_seconds','Minimum seconds between actions','num'],['new_badge_hours','New badge duration (hours)','num']]],
  ['Content','🎬',[['default_post_limit_day','Default daily post limit (0 = unlimited)','num'],['default_post_limit_total','Default total post limit (0 = unlimited)','num'],['new_video_text','New post announcement text'],['watch_button','Watch button text'],['protect_content','Stop videos being saved or forwarded','sw']]],
