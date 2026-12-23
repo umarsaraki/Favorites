@@ -89,6 +89,16 @@ const PK = { settings: 'key', users: 'tg_id' };
 const COLS = {};
 const cols = async (env, t) => COLS[t] ||= (await env.DB.prepare(`PRAGMA table_info(${t})`).all()).results.map(c => c.name);
 
+// ---------- media storage: files stay in a private storage channel so they never expire ----------
+const storeId = (env, S) => String(S.storage_chat_id || env.STORAGE_CHAT_ID || '').trim();
+async function sendMedia(env, S, me, method, field, blob, name, extra = {}) { // storage channel first, then the poster's own chat; the message is never deleted
+  for (const cid of [storeId(env, S), String(me.tg_id)].filter(Boolean)) {
+    const fd = new FormData(); fd.append('chat_id', cid); for (const k in extra) fd.append(k, extra[k]); fd.append(field, blob, name);
+    const r = await (await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, { method: 'POST', body: fd })).json().catch(() => null);
+    if (r && r.ok) return r;
+  }
+  return null;
+}
 // ---------- chat helpers ----------
 const navList = (n, S) => { if (S.chat_enabled !== '1') return n; n = n.filter(x => x.key !== 'bcmb' && x.key !== 'chat'); n.splice(Math.floor(n.length / 2), 0, { key: 'chat', label: 'Chat', icon: '💬' }); return n; };
 const RC = new Map(), LSW = new Map();
@@ -120,12 +130,9 @@ async function api(req, env, ctx, p, q) {
     if (!POSTERS.includes(me.role)) return J({ error: 'forbidden' }, 403);
     const qm = await quotaMsg(env, me, S); if (qm) return J({ error: 'limit', msg: qm }, 403);
     const buf = await req.arrayBuffer(); if (buf.byteLength > 49e6) return J({ error: 'big' }, 413);
-    const fd = new FormData(); fd.append('chat_id', String(me.tg_id)); fd.append('supports_streaming', 'true');
-    fd.append('video', new Blob([buf], { type: 'video/mp4' }), 'video.mp4');
-    const r = await (await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendVideo`, { method: 'POST', body: fd })).json();
-    if (!r.ok) return J({ error: 'tg' }, 502);
+    const r = await sendMedia(env, S, me, 'sendVideo', 'video', new Blob([buf], { type: 'video/mp4' }), 'video.mp4', { supports_streaming: 'true' });
+    if (!r) return J({ error: 'tg' }, 502);
     const v = r.result.video || r.result.document || {};
-    ctx.waitUntil(tg(env, 'deleteMessage', { chat_id: me.tg_id, message_id: r.result.message_id }));
     return J(await createPost(env, me, S, { type: 'video', is_available: q.get('avail') === '1', file_id: v.file_id, thumb_id: (v.thumbnail || v.thumb)?.file_id || null, duration: v.duration, caption: q.get('caption'), phone: String(q.get('phone') || '').slice(0, 40), country: q.get('country'), location: String(q.get('location') || '').slice(0, 80) }));
   }
   if (p.startsWith('/api/vup/')) { // chunked video upload to R2 (any size); parts are not rate limited
@@ -284,12 +291,9 @@ async function api(req, env, ctx, p, q) {
       return J(await createPost(env, me, S, { type: 'text', ...meta }));
     }
     const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(B.data || ''); if (!m) return J({ error: 'bad' }, 400);
-    const fd = new FormData(); fd.append('chat_id', String(me.tg_id)); fd.append('caption', '✅ Photo posted');
-    fd.append('photo', new Blob([Uint8Array.from(atob(m[2]), c => c.charCodeAt(0))], { type: m[1] }), 'photo.jpg');
-    const r = await (await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`, { method: 'POST', body: fd })).json();
-    if (!r.ok) return J({ error: 'tg' }, 502);
+    const r = await sendMedia(env, S, me, 'sendPhoto', 'photo', new Blob([Uint8Array.from(atob(m[2]), c => c.charCodeAt(0))], { type: m[1] }), 'photo.jpg', { caption: '✅ Photo posted' });
+    if (!r) return J({ error: 'tg' }, 502);
     const f = r.result.photo[r.result.photo.length - 1].file_id;
-    ctx.waitUntil(tg(env, 'deleteMessage', { chat_id: me.tg_id, message_id: r.result.message_id }));
     return J(await createPost(env, me, S, { type: 'photo', file_id: f, thumb_id: f, ...meta }));
   }
   if (p === '/api/post/video' && post) { // video uploaded from the app to R2
@@ -720,15 +724,18 @@ async function onUpdate(u, env) {
     const dr = await env.DB.prepare('SELECT * FROM drafts WHERE user_id=? AND expires_at>?').bind(me.tg_id, now()).first();
     const cap = m.caption || (dr?.caption ?? ''), avail = (/#available/i.test(cap) || dr?.is_available) ? 1 : 0;
     const qm = await quotaMsg(env, me, S); if (qm) return tg(env, 'sendMessage', { chat_id: m.chat.id, text: qm });
-    const r = await createPost(env, me, S, { type, file_id: f, thumb_id: m.video?.thumbnail?.file_id || (m.photo ? f : null), caption: cap.replace(/#available/gi, '').trim(), duration: m.video?.duration, is_available: avail, phone: dr?.phone, country: dr?.country, location: dr?.location });
-    await tg(env, 'deleteMessage', { chat_id: m.chat.id, message_id: m.message_id }).catch(() => {}); // keep the chat clean
+    let f2 = f, th2 = m.video?.thumbnail?.file_id || (m.photo ? f : null), stored = false; const sid = storeId(env, S);
+    if (sid) { const fw = await (await tg(env, 'forwardMessage', { chat_id: sid, from_chat_id: m.chat.id, message_id: m.message_id })).json().catch(() => null); // keep a permanent copy in the storage channel
+      if (fw && fw.ok && (fw.result.video || fw.result.photo)) { stored = true; f2 = fw.result.video ? fw.result.video.file_id : fw.result.photo[fw.result.photo.length - 1].file_id; th2 = fw.result.video ? (fw.result.video.thumbnail?.file_id || null) : f2; } }
+    const r = await createPost(env, me, S, { type, file_id: f2, thumb_id: th2, caption: cap.replace(/#available/gi, '').trim(), duration: m.video?.duration, is_available: avail, phone: dr?.phone, country: dr?.country, location: dr?.location });
+    if (stored) await tg(env, 'deleteMessage', { chat_id: m.chat.id, message_id: m.message_id }).catch(() => {}); // only safe when a copy lives in the storage channel
     return tg(env, 'sendMessage', { chat_id: m.chat.id, text: `✅ Posted (#${r.id})` });
   }
 }
 
 // ---------- DATABASE: tables are created automatically (idempotent) ----------
 // To add a table/column: add it to SCHEMA (or ALTERS), then bump SCHEMA_V by 1. No manual steps.
-const SCHEMA_V = '8';
+const SCHEMA_V = '9';
 const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS settings (\n  key TEXT PRIMARY KEY,\n  value TEXT\n)",
   "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('app_name','Favorite'),\n ('tagline','Connect • Discover • Enjoy'),\n ('theme_primary','#7B2FF7'),\n ('theme_accent','#FFC93C'),\n ('new_badge_hours','24'),\n ('rate_limit_per_hour','100'),\n ('rate_limit_gap_seconds','1'),\n ('privacy_policy','Write your privacy policy here from the admin panel.'),\n ('terms','Write your terms here from the admin panel.'),\n ('support_contact','')",
@@ -769,7 +776,8 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS idx_msg_chat ON messages(chat_id, id)",
   "CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY AUTOINCREMENT, reporter_id INTEGER, target_type TEXT, target_id INTEGER, reason TEXT, details TEXT, snapshot TEXT, status TEXT DEFAULT 'pending', created_at INTEGER DEFAULT (strftime('%s','now')))",
   "INSERT OR IGNORE INTO chats (id,kind,title,locked) VALUES (1,'public','Public Chat',0),(2,'announce','Announcements',1)",
-  "INSERT OR IGNORE INTO settings (key,value) VALUES ('chat_enabled','0')"
+  "INSERT OR IGNORE INTO settings (key,value) VALUES ('chat_enabled','0')",
+  "INSERT OR IGNORE INTO settings (key,value) VALUES ('storage_chat_id','')"
 ];
 const ALTERS = [
   "ALTER TABLE messages ADD COLUMN kind TEXT",
