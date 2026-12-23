@@ -126,7 +126,7 @@ async function api(req, env, ctx, p, q) {
     if (!r.ok) return J({ error: 'tg' }, 502);
     const v = r.result.video || r.result.document || {};
     ctx.waitUntil(tg(env, 'deleteMessage', { chat_id: me.tg_id, message_id: r.result.message_id }));
-    return J(await createPost(env, me, S, { type: 'video', file_id: v.file_id, thumb_id: (v.thumbnail || v.thumb)?.file_id || null, duration: v.duration, caption: q.get('caption'), phone: String(q.get('phone') || '').slice(0, 40), country: q.get('country'), location: String(q.get('location') || '').slice(0, 80) }));
+    return J(await createPost(env, me, S, { type: 'video', is_available: q.get('avail') === '1', file_id: v.file_id, thumb_id: (v.thumbnail || v.thumb)?.file_id || null, duration: v.duration, caption: q.get('caption'), phone: String(q.get('phone') || '').slice(0, 40), country: q.get('country'), location: String(q.get('location') || '').slice(0, 80) }));
   }
   if (p.startsWith('/api/vup/')) { // chunked video upload to R2 (any size); parts are not rate limited
     if (!R2(env)) return J({ error: 'no_r2' }, 501);
@@ -278,7 +278,7 @@ async function api(req, env, ctx, p, q) {
   if (p === '/api/post' && post) { // photo post or description-only post
     if (!poster) return J({ error: 'forbidden' }, 403);
     const qm = await quotaMsg(env, me, S); if (qm) return J({ error: 'limit', msg: qm }, 403);
-    const meta = { caption: B.caption, phone: String(B.phone || '').slice(0, 40), country: B.country, location: String(B.location || '').slice(0, 80) };
+    const meta = { is_available: B.avail === undefined ? undefined : !!B.avail, caption: B.caption, phone: String(B.phone || '').slice(0, 40), country: B.country, location: String(B.location || '').slice(0, 80) };
     if (!B.data) {
       if (!String(B.caption || '').trim()) return J({ error: 'empty' }, 400);
       return J(await createPost(env, me, S, { type: 'text', ...meta }));
@@ -298,13 +298,13 @@ async function api(req, env, ctx, p, q) {
     if (!/^v\/[a-f0-9]+\.mp4$/.test(B.key || '')) return J({ error: 'bad' }, 400);
     let thumb_url = null; const m = /^data:image\/jpeg;base64,(.+)$/.exec(B.thumb || '');
     if (m && m[1].length < 1.5e6) { const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20); await D.prepare('INSERT INTO media(id,mime,data,owner_id) VALUES(?,?,?,?)').bind(id, 'image/jpeg', m[1], me.tg_id).run(); thumb_url = '/m/' + id; }
-    return J(await createPost(env, me, S, { type: 'video', video_key: B.key, thumb_url, duration: Math.round(+B.duration || 0) || null, caption: B.caption, phone: String(B.phone || '').slice(0, 40), country: B.country, location: String(B.location || '').slice(0, 80) }));
+    return J(await createPost(env, me, S, { type: 'video', is_available: !!B.avail, video_key: B.key, thumb_url, duration: Math.round(+B.duration || 0) || null, caption: B.caption, phone: String(B.phone || '').slice(0, 40), country: B.country, location: String(B.location || '').slice(0, 80) }));
   }
   if (p === '/api/draft' && post) { // big videos can still be sent in the bot chat
     if (!poster) return J({ error: 'forbidden' }, 403);
     const qm = await quotaMsg(env, me, S); if (qm) return J({ error: 'limit', msg: qm }, 403);
     await D.prepare('INSERT OR REPLACE INTO drafts(user_id,caption,is_available,expires_at,phone,country,location) VALUES(?,?,?,?,?,?,?)')
-      .bind(me.tg_id, String(B.caption || '').slice(0, 500), 0, t + 1800, String(B.phone || '').slice(0, 40), B.country || null, String(B.location || '').slice(0, 80)).run();
+      .bind(me.tg_id, String(B.caption || '').slice(0, 500), B.avail ? 1 : 0, t + 1800, String(B.phone || '').slice(0, 40), B.country || null, String(B.location || '').slice(0, 80)).run();
     ctx.waitUntil(tg(env, 'sendMessage', { chat_id: me.tg_id, text: '🎬 Send your video(s) now. They will be posted with your description, phone and location. Send /done when finished.' }));
     return J({ ok: 1 });
   }
@@ -868,7 +868,7 @@ async function channelJob(env) {
 }
 
 async function createPost(env, me, S, x) {
-  const avail = x.type === 'video' ? (x.is_available ? 1 : 0) : 1; // photos and description posts always appear in Available (photos also in Home)
+  const avail = x.is_available !== undefined ? (x.is_available ? 1 : 0) : (x.type === 'video' ? 0 : 1); // the poster's 'Available' switch decides; default: photos/descriptions yes, videos no
   const r = await env.DB.prepare('INSERT INTO posts(author_id,type,file_id,thumb_id,caption,duration,is_available,phone,country,location,video_key,thumb_url) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
     .bind(me.tg_id, x.type, x.file_id || '', x.thumb_id || null, String(x.caption || '').slice(0, 500), x.duration || null, avail, x.phone || null, x.country || null, x.location || null, x.video_key || null, x.thumb_url || null).run();
   const id = r.meta.last_row_id;
