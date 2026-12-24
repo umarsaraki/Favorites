@@ -116,6 +116,8 @@ async function chatCtx(env, me, id) { // who can read / write / manage a chat
   return { c, mem, own, gadm, read, post, manage, canedit: manage || (c.kind === 'group' && (gadm || (mem && !!c.edit_info))) };
 }
 
+// which countries may use the app/bot: empty list = every country
+const countryOk = (u, S) => { const al = String(S.allowed_countries || '').split(',').map(x => x.trim()).filter(Boolean); return !al.length || u.role === 'admin' || (!!u.country && al.includes(u.country)); };
 // ---------- API ----------
 async function api(req, env, ctx, p, q) {
   const gu = await auth(req, env);
@@ -124,6 +126,7 @@ async function api(req, env, ctx, p, q) {
   if (me.is_banned) return J({ error: 'banned' }, 403);
   if (me.role === 'admin2' && me.admin_disabled) me.role = 'user'; // second admin access switched off
   const S = await settings(env);
+  if (!countryOk(me, S) && !['/api/bootstrap', '/api/me', '/api/me/update', '/api/upload', '/api/page'].includes(p)) return J({ error: 'country' }, 403); // this country is not allowed (yet)
   const admin = me.role === 'admin';
   const post = req.method === 'POST';
   if (p === '/api/vtg' && post) { // video sent straight to Telegram from the app (no R2 needed, up to 49 MB); the chat copy is deleted
@@ -156,7 +159,7 @@ async function api(req, env, ctx, p, q) {
       D.prepare('SELECT * FROM form_fields WHERE is_active=1 ORDER BY sort_order'),
       D.prepare('SELECT COUNT(*) n FROM notifications WHERE user_id=? AND is_read=0').bind(me.tg_id)]);
     const { privacy_policy, terms, ...pub } = S;
-    return J({ settings: pub, nav: navList(nav.results, S), banners: ban.results, fields: f.results, me, bot: cleanName(env.BOT_USERNAME), unread: un.results[0].n, r2: !!R2(env), quota: me.role === 'super_admin' ? await quotaInfo(env, me, S) : null });
+    return J({ settings: pub, nav: navList(nav.results, S), country_ok: countryOk(me, S), banners: ban.results, fields: f.results, me, bot: cleanName(env.BOT_USERNAME), unread: un.results[0].n, r2: !!R2(env), quota: me.role === 'super_admin' ? await quotaInfo(env, me, S) : null });
   }
   if (p === '/api/page') return J({ text: ['privacy_policy', 'terms'].includes(q.get('k')) ? S[q.get('k')] : '' });
 
@@ -725,6 +728,8 @@ async function onUpdate(u, env) {
   const dummyCtx = { waitUntil: () => {} };
   const me = await getUser(env, dummyCtx, m.from);
   if (me.is_banned) return;
+  const btn0 = { inline_keyboard: [[{ text: S.watch_button || '▶️ Open ' + S.app_name, web_app: { url: appUrl(env, S) } }]] };
+  if (!countryOk(me, S)) return tg(env, 'sendMessage', { chat_id: m.chat.id, text: '🌍 Sorry, this service is not available in your country yet. Open the app and choose your country in your profile.', reply_markup: btn0 });
   const btn = { inline_keyboard: [[{ text: S.watch_button || '▶️ Open ' + S.app_name, web_app: { url: appUrl(env, S) } }]] };
   if (m.text === '/done') { await env.DB.prepare('DELETE FROM drafts WHERE user_id=?').bind(me.tg_id).run(); return tg(env, 'sendMessage', { chat_id: m.chat.id, text: '✅ Done.' }); }
   if ((m.text || '').startsWith('/start')) {
@@ -747,7 +752,7 @@ async function onUpdate(u, env) {
 
 // ---------- DATABASE: tables are created automatically (idempotent) ----------
 // To add a table/column: add it to SCHEMA (or ALTERS), then bump SCHEMA_V by 1. No manual steps.
-const SCHEMA_V = '11';
+const SCHEMA_V = '12';
 const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS settings (\n  key TEXT PRIMARY KEY,\n  value TEXT\n)",
   "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('app_name','Favorite'),\n ('tagline','Connect • Discover • Enjoy'),\n ('theme_primary','#7B2FF7'),\n ('theme_accent','#FFC93C'),\n ('new_badge_hours','24'),\n ('rate_limit_per_hour','100'),\n ('rate_limit_gap_seconds','1'),\n ('privacy_policy','Write your privacy policy here from the admin panel.'),\n ('terms','Write your terms here from the admin panel.'),\n ('support_contact','')",
@@ -791,7 +796,7 @@ const SCHEMA = [
   "INSERT OR IGNORE INTO settings (key,value) VALUES ('chat_enabled','0')",
   "INSERT OR IGNORE INTO settings (key,value) VALUES ('storage_chat_id','')",
   "CREATE TABLE IF NOT EXISTS blocks (user_id INTEGER, blocked_id INTEGER, PRIMARY KEY (user_id, blocked_id))",
-  "INSERT OR IGNORE INTO settings (key,value) VALUES ('public_chat_days','30')",
+  "INSERT OR IGNORE INTO settings (key,value) VALUES ('public_chat_days','30'),('allowed_countries','')",
   "INSERT OR IGNORE INTO settings (key,value) VALUES ('tile_support_name',''),('tile_support_emoji',''),('tile_support_img',''),('tile_public_name',''),('tile_public_emoji',''),('tile_public_img',''),('tile_announce_name',''),('tile_announce_emoji',''),('tile_announce_img',''),('chat_banner_support',''),('chat_banner_public',''),('chat_banner_announce',''),('chat_nav_label',''),('chat_nav_icon','')"
 ];
 const ALTERS = [
