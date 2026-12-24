@@ -100,20 +100,20 @@ async function sendMedia(env, S, me, method, field, blob, name, extra = {}) { //
   return null;
 }
 // ---------- chat helpers ----------
-const navList = (n, S) => { if (S.chat_enabled !== '1') return n; n = n.filter(x => x.key !== 'bcmb' && x.key !== 'chat'); n.splice(Math.floor(n.length / 2), 0, { key: 'chat', label: 'Chat', icon: '💬' }); return n; };
+const navList = (n, S) => { if (S.chat_enabled !== '1') return n; n = n.filter(x => x.key !== 'bcmb' && x.key !== 'chat'); n.splice(Math.floor(n.length / 2), 0, { key: 'chat', label: S.chat_nav_label || 'Chat', icon: S.chat_nav_icon || '💬' }); return n; };
 const RC = new Map(), LSW = new Map();
 function chatRL(id) { const t = Date.now(), r = RC.get(id) || { l: 0, w: [] }; r.w = r.w.filter(x => t - x < 60000); if (t - r.l < 700 || r.w.length >= 25) return false; r.l = t; r.w.push(t); RC.set(id, r); return true; }
 async function chatCtx(env, me, id) { // who can read / write / manage a chat
   const c = id ? await env.DB.prepare('SELECT * FROM chats WHERE id=?').bind(id).first() : null; if (!c) return null;
   const m = await env.DB.prepare('SELECT role FROM chat_members WHERE chat_id=? AND user_id=?').bind(id, me.tg_id).first();
-  const adm = me.role === 'admin', mem = !!m && ['member', 'owner'].includes(m.role), own = c.owner_id === me.tg_id || m?.role === 'owner';
+  const adm = me.role === 'admin', mem = !!m && ['member', 'admin', 'owner'].includes(m.role), own = c.owner_id === me.tg_id || m?.role === 'owner', gadm = m?.role === 'admin';
   let read, post, manage = false;
   if (c.kind === 'public') { read = true; post = adm || !c.locked; manage = adm; }
   else if (c.kind === 'announce') { read = true; post = false; manage = adm; } // notice board: only broadcasts from the admin panel
   else if (c.kind === 'support') { read = post = adm || c.owner_id === me.tg_id; }
-  else if (c.kind === 'group') { read = adm || mem; post = adm || (mem && (!c.locked || own)); manage = adm || own; }
+  else if (c.kind === 'group') { read = adm || mem; post = adm || (mem && (!c.locked || own || gadm)); manage = adm || own; }
   else { read = post = mem; } // dm: only the two people
-  return { c, mem, own, read, post, manage };
+  return { c, mem, own, gadm, read, post, manage, canedit: manage || (c.kind === 'group' && (gadm || (mem && !!c.edit_info))) };
 }
 
 // ---------- API ----------
@@ -244,7 +244,7 @@ async function api(req, env, ctx, p, q) {
   }
   if (p === '/api/user') { // duba profile (private = an hana)
     const id = +q.get('id') || me.tg_id;
-    const u = await D.prepare('SELECT tg_id,username,full_name,photo,country,state,city,gender,bio,extra,role,is_private,is_verified,age,created_at,followers_boost FROM users WHERE tg_id=?').bind(id).first();
+    const u = await D.prepare('SELECT tg_id,username,full_name,photo,country,state,city,gender,bio,extra,role,is_private,is_verified,age,created_at,followers_boost,likes_boost FROM users WHERE tg_id=?').bind(id).first();
     if (!u) return J({ error: 'none' }, 404);
     if (u.is_private && id !== me.tg_id && !admin) return J({ error: 'private' }, 403);
     const [a, b, c, d, e, g] = await D.batch([
@@ -253,7 +253,7 @@ async function api(req, env, ctx, p, q) {
       D.prepare('SELECT id,type,caption,views,likes_count,comments_count,shares_count,created_at,phone,location,country,EXISTS(SELECT 1 FROM likes l WHERE l.post_id=posts.id AND l.user_id=?) liked FROM posts WHERE author_id=? AND is_deleted=0 ORDER BY id DESC LIMIT 60').bind(me.tg_id, id),
       D.prepare('SELECT (SELECT COUNT(*) FROM likes WHERE user_id=?1)+(SELECT COUNT(*) FROM comments WHERE user_id=?1) n').bind(id),
       D.prepare('SELECT COALESCE(SUM(likes_count),0) n FROM posts WHERE author_id=? AND is_deleted=0').bind(id)]);
-    return J({ user: u, followers: a.results[0].n + (u.followers_boost || 0), likes: g.results[0].n, posts_count: b.results[0].n, following: !!c.results[0].n, posts: d.results, activity: e.results[0].n });
+    return J({ user: u, followers: a.results[0].n + (u.followers_boost || 0), likes: g.results[0].n + (u.likes_boost || 0), posts_count: b.results[0].n, following: !!c.results[0].n, posts: d.results, activity: e.results[0].n });
   }
   if (p === '/api/me/update' && post) {
     const ok = ['full_name', 'phone', 'country', 'state', 'city', 'gender', 'bio', 'extra', 'is_private', 'age', 'photo'];
@@ -347,18 +347,18 @@ async function api(req, env, ctx, p, q) {
         ${peerOf('c').replace('PF', 'full_name')} peer, ${peerOf('c').replace('PF', 'photo')} peer_photo, ${peerOf('c').replace('PF', 'is_private')} peer_private, ${peerOf('c').replace('PF', 'last_seen')} peer_seen,
         (SELECT u.full_name FROM messages m2 JOIN users u ON u.tg_id=m2.user_id WHERE m2.chat_id=c.id AND m2.is_deleted=0 AND u.is_private=0 ORDER BY m2.id DESC LIMIT 1) last_from
         FROM chats c JOIN chat_members cm ON cm.chat_id=c.id AND cm.user_id=?1
-        WHERE cm.role IN ('member','owner') ORDER BY COALESCE(last_at,c.created_at) DESC LIMIT 100`).bind(me.tg_id).all()).results;
+        WHERE cm.role IN ('member','admin','owner') ORDER BY COALESCE(last_at,c.created_at) DESC LIMIT 100`).bind(me.tg_id).all()).results;
       return J({ items: rows.map(r => { const pv = r.peer_private && !admin; return { id: r.id, kind: r.kind, title: r.title || (pv ? 'Private user' : r.peer) || 'Chat', photo: r.kind === 'dm' ? (pv ? null : r.peer_photo) : r.photo, last: r.last, last_at: r.last_at, unread: r.unread, last_from: r.kind === 'group' ? r.last_from : null, online: r.kind === 'dm' && (r.peer_seen || 0) > now() - 90 }; }) });
     }
     if (c === 'summary') { // unread counters + the newest unread message (who / which group) for the badge and banner
       const adm = admin ? 1 : 0, cut = now() - 86400;
       const [a, s2, pb, an, lt] = await D.batch([
-        D.prepare("SELECT COALESCE(SUM(cnt),0) n FROM (SELECT (SELECT COUNT(*) FROM messages m WHERE m.chat_id=cm.chat_id AND m.is_deleted=0 AND m.id>cm.last_read AND m.user_id!=?1) cnt FROM chat_members cm WHERE cm.user_id=?1 AND cm.role IN ('member','owner'))").bind(me.tg_id),
+        D.prepare("SELECT COALESCE(SUM(cnt),0) n FROM (SELECT (SELECT COUNT(*) FROM messages m WHERE m.chat_id=cm.chat_id AND m.is_deleted=0 AND m.id>cm.last_read AND m.user_id!=?1) cnt FROM chat_members cm WHERE cm.user_id=?1 AND cm.role IN ('member','admin','owner'))").bind(me.tg_id),
         D.prepare("SELECT COUNT(*) n FROM messages m JOIN chats c ON c.id=m.chat_id WHERE c.kind='support' AND m.is_deleted=0 AND m.user_id!=?1 AND m.created_at>?2 AND (c.owner_id=?1 OR (?3=1 AND m.user_id=c.owner_id)) AND m.id>COALESCE((SELECT last_read FROM chat_members WHERE chat_id=c.id AND user_id=?1),0)").bind(me.tg_id, cut, adm),
         D.prepare("SELECT COUNT(*) n FROM messages WHERE chat_id=1 AND is_deleted=0 AND user_id!=?1 AND id>COALESCE((SELECT last_read FROM chat_members WHERE chat_id=1 AND user_id=?1),(SELECT COALESCE(MAX(id),0) FROM messages WHERE chat_id=1))").bind(me.tg_id),
         D.prepare("SELECT COUNT(*) n FROM messages WHERE chat_id=2 AND is_deleted=0 AND user_id!=?1 AND id>COALESCE((SELECT last_read FROM chat_members WHERE chat_id=2 AND user_id=?1),0)").bind(me.tg_id),
         D.prepare(`SELECT m.id,m.chat_id,m.text,c.kind,c.title,u.full_name,u.is_private FROM messages m JOIN chats c ON c.id=m.chat_id LEFT JOIN chat_members cm ON cm.chat_id=c.id AND cm.user_id=?1 LEFT JOIN users u ON u.tg_id=m.user_id
-          WHERE m.is_deleted=0 AND m.user_id!=?1 AND ((c.kind IN ('dm','group') AND cm.role IN ('member','owner') AND m.id>cm.last_read) OR (c.kind='support' AND m.created_at>?3 AND (c.owner_id=?1 OR (?2=1 AND m.user_id=c.owner_id)) AND m.id>COALESCE(cm.last_read,0)) OR (c.kind='announce' AND m.id>COALESCE(cm.last_read,0))) ORDER BY m.id DESC LIMIT 1`).bind(me.tg_id, adm, cut)]);
+          WHERE m.is_deleted=0 AND m.user_id!=?1 AND ((c.kind IN ('dm','group') AND cm.role IN ('member','admin','owner') AND m.id>cm.last_read) OR (c.kind='support' AND m.created_at>?3 AND (c.owner_id=?1 OR (?2=1 AND m.user_id=c.owner_id)) AND m.id>COALESCE(cm.last_read,0)) OR (c.kind='announce' AND m.id>COALESCE(cm.last_read,0))) ORDER BY m.id DESC LIMIT 1`).bind(me.tg_id, adm, cut)]);
       const L = lt.results[0], who = L && (L.is_private && !admin ? 'Someone' : L.full_name || 'User');
       const latest = L ? { id: L.id, chat: L.chat_id, kind: L.kind, title: L.kind === 'group' ? L.title : L.kind === 'support' ? (admin ? who : 'Support') : L.kind === 'announce' ? 'Announcement' : who, from: who, text: String(L.text || '').startsWith('/m/') ? '📷 Photo' : String(L.text || '').split('\n')[0].slice(0, 60) } : null;
       const support = s2.results[0].n, announce = an.results[0].n;
@@ -390,11 +390,11 @@ async function api(req, env, ctx, p, q) {
       let chat = null;
       if (!after) {
         let title = x.c.title, photo = x.c.photo, peer = null, count = 0, blocked = false;
-        if (x.c.kind === 'group') count = (await D.prepare("SELECT COUNT(*) n FROM chat_members WHERE chat_id=? AND role IN ('member','owner')").bind(id).first()).n;
+        if (x.c.kind === 'group') count = (await D.prepare("SELECT COUNT(*) n FROM chat_members WHERE chat_id=? AND role IN ('member','admin','owner')").bind(id).first()).n;
         if (x.c.kind === 'public') count = (await D.prepare('SELECT COUNT(*) n FROM users WHERE is_banned=0').first()).n;
         if (x.c.kind === 'dm') { const o = await D.prepare('SELECT u.tg_id,u.full_name,u.photo,u.is_private FROM chat_members m JOIN users u ON u.tg_id=m.user_id WHERE m.chat_id=? AND m.user_id!=?').bind(id, me.tg_id).first(), pv = o?.is_private && !admin; title = !o ? 'Chat' : pv ? 'Private user' : o.full_name; photo = o && !pv ? o.photo : null; peer = o && !pv ? o.tg_id : null; if (o) blocked = !!(await D.prepare('SELECT 1 x FROM blocks WHERE user_id=? AND blocked_id=?').bind(me.tg_id, o.tg_id).first()); }
         if (x.c.kind === 'support') { if (admin && x.c.owner_id !== me.tg_id) { const o = await D.prepare('SELECT full_name,photo FROM users WHERE tg_id=?').bind(x.c.owner_id).first(); title = o?.full_name || 'User'; photo = o?.photo || null; } else title = 'Support'; }
-        chat = { id, kind: x.c.kind, title: title || 'Chat', photo, locked: x.c.locked, allow_add: x.c.allow_add, can_manage: x.manage, member: x.mem, owner: x.own, count, peer, blocked };
+        chat = { id, kind: x.c.kind, title: title || 'Chat', photo, locked: x.c.locked, allow_add: x.c.allow_add, can_manage: x.manage, member: x.mem, owner: x.own, gadm: x.gadm, count, peer, blocked, descr: x.c.descr, edit_info: x.c.edit_info, can_edit: x.canedit, can_add: x.manage || x.gadm || !!(x.c.allow_add && x.mem) };
       }
       let seen = 0, online = null;
       if (x.c.kind === 'dm' || x.c.kind === 'support') { const o = await D.prepare('SELECT MAX(cm.last_read) lr, MAX(u.last_seen) ls FROM chat_members cm JOIN users u ON u.tg_id=cm.user_id WHERE cm.chat_id=? AND cm.user_id!=?').bind(id, me.tg_id).first(); seen = o?.lr || 0; if (x.c.kind === 'dm' || admin) online = (o?.ls || 0) > now() - 90; }
@@ -404,7 +404,7 @@ async function api(req, env, ctx, p, q) {
     if (c === 'members') {
       const id = +q.get('chat'), x = await chatCtx(env, me, id); if (!x || !x.read) return no();
       if (x.c.kind !== 'group') return J({ items: [], count: 0 });
-      const rows = (await D.prepare("SELECT m.user_id,m.role,u.full_name,u.photo,u.is_private,u.last_seen FROM chat_members m JOIN users u ON u.tg_id=m.user_id WHERE m.chat_id=? AND m.role IN ('member','owner') ORDER BY m.role DESC LIMIT 200").bind(id).all()).results;
+      const rows = (await D.prepare("SELECT m.user_id,m.role,u.full_name,u.photo,u.is_private,u.last_seen FROM chat_members m JOIN users u ON u.tg_id=m.user_id WHERE m.chat_id=? AND m.role IN ('member','admin','owner') ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END LIMIT 200").bind(id).all()).results;
       return J({ count: rows.length, link: deepLink(env, id, 'g'), items: rows.map(r => { const h = r.is_private && !admin && r.user_id !== me.tg_id; return { user_id: h ? null : r.user_id, role: r.role, full_name: h ? 'Private' : r.full_name, photo: h ? null : r.photo, online: !h && (r.last_seen || 0) > now() - 90 }; }) });
     }
     if (c === 'send' && post) {
@@ -426,8 +426,13 @@ async function api(req, env, ctx, p, q) {
     }
     if (c === 'msg_delete' && post) {
       const m = await D.prepare('SELECT chat_id,user_id FROM messages WHERE id=?').bind(+B.id).first(); if (!m) return no('none', 404);
-      const x = await chatCtx(env, me, m.chat_id); if (!x || !x.read || !(admin || x.manage || m.user_id === me.tg_id)) return no();
+      const x = await chatCtx(env, me, m.chat_id); if (!x || !x.read || !(admin || x.manage || x.gadm || m.user_id === me.tg_id)) return no();
       await D.prepare('UPDATE messages SET is_deleted=1 WHERE id=?').bind(+B.id).run(); return J({ ok: 1 });
+    }
+    if (c === 'group/role' && post) { // the owner makes members group admins (and takes it back)
+      const x = await chatCtx(env, me, +B.chat); if (!x || x.c.kind !== 'group' || !x.manage) return no();
+      const role = B.role === 'admin' ? 'admin' : 'member', r = await D.prepare("UPDATE chat_members SET role=? WHERE chat_id=? AND user_id=? AND role IN ('member','admin')").bind(role, x.c.id, +B.user).run();
+      if (role === 'admin' && r.meta.changes) ctx.waitUntil(notify(env, ctx, S, +B.user, 'chat', me.tg_id, -x.c.id, 'made you a group admin ⭐')); return J({ ok: 1 });
     }
     if (c === 'block' && post) { const u = +B.user; if (!u || u === me.tg_id) return no('bad', 400); if (B.on) await D.prepare('INSERT OR IGNORE INTO blocks(user_id,blocked_id) VALUES(?,?)').bind(me.tg_id, u).run(); else await D.prepare('DELETE FROM blocks WHERE user_id=? AND blocked_id=?').bind(me.tg_id, u).run(); return J({ ok: 1 }); }
     if (c === 'dm' && post) {
@@ -446,23 +451,26 @@ async function api(req, env, ctx, p, q) {
       await D.prepare("INSERT INTO chat_members(chat_id,user_id,role) VALUES(?,?,'owner')").bind(id, me.tg_id).run(); return J({ id });
     }
     if (c === 'group/update' && post) {
-      const x = await chatCtx(env, me, +B.chat); if (!x || !x.manage || !['group', 'public', 'announce'].includes(x.c.kind)) return no();
+      const x = await chatCtx(env, me, +B.chat); if (!x || !['group', 'public', 'announce'].includes(x.c.kind) || !(x.manage || x.canedit)) return no();
       const o = {};
       if (B.title !== undefined) o.title = String(B.title).trim().slice(0, 40) || x.c.title;
       if (B.photo !== undefined) o.photo = /^\/m\/[a-f0-9]+$/.test(B.photo || '') ? B.photo : null;
-      if (B.locked !== undefined && x.c.kind !== 'announce') o.locked = B.locked ? 1 : 0;
-      if (B.allow_add !== undefined && x.c.kind === 'group') o.allow_add = B.allow_add ? 1 : 0;
+      if (B.descr !== undefined && x.c.kind === 'group') o.descr = String(B.descr).trim().slice(0, 300);
+      if (B.locked !== undefined && x.c.kind !== 'announce' && x.manage) o.locked = B.locked ? 1 : 0;
+      if (B.edit_info !== undefined && x.c.kind === 'group' && x.manage) o.edit_info = B.edit_info ? 1 : 0;
+      if (B.allow_add !== undefined && x.c.kind === 'group' && x.manage) o.allow_add = B.allow_add ? 1 : 0;
       const k = Object.keys(o); if (k.length) await D.prepare(`UPDATE chats SET ${k.map(f => f + '=?').join(',')} WHERE id=?`).bind(...k.map(f => o[f]), x.c.id).run();
       return J({ ok: 1 });
     }
     if (c === 'group/add' && post) {
-      const x = await chatCtx(env, me, +B.chat); if (!x || x.c.kind !== 'group' || !(x.manage || (x.c.allow_add && x.mem))) return no();
+      const x = await chatCtx(env, me, +B.chat); if (!x || x.c.kind !== 'group' || !(x.manage || x.gadm || (x.c.allow_add && x.mem))) return no();
       const u = await D.prepare('SELECT tg_id,is_private,is_banned FROM users WHERE tg_id=?').bind(+B.user).first(); if (!u || u.is_banned) return no('none', 404); if (u.is_private && !admin) return no('private');
-      await D.prepare("INSERT INTO chat_members(chat_id,user_id,role) VALUES(?,?,'member') ON CONFLICT(chat_id,user_id) DO UPDATE SET role=CASE WHEN role='owner' THEN 'owner' ELSE 'member' END").bind(x.c.id, u.tg_id).run();
+      await D.prepare("INSERT INTO chat_members(chat_id,user_id,role) VALUES(?,?,'member') ON CONFLICT(chat_id,user_id) DO UPDATE SET role=CASE WHEN role IN ('owner','admin') THEN role ELSE 'member' END").bind(x.c.id, u.tg_id).run();
       ctx.waitUntil(notify(env, ctx, S, u.tg_id, 'chat', me.tg_id, -x.c.id, 'added you to a group 👥')); return J({ ok: 1 });
     }
     if (c === 'group/remove' && post) {
-      const x = await chatCtx(env, me, +B.chat); if (!x || x.c.kind !== 'group' || !x.manage || +B.user === x.c.owner_id) return no();
+      const x = await chatCtx(env, me, +B.chat); if (!x || x.c.kind !== 'group' || !(x.manage || x.gadm) || +B.user === x.c.owner_id) return no();
+      const tr = await D.prepare('SELECT role FROM chat_members WHERE chat_id=? AND user_id=?').bind(x.c.id, +B.user).first(); if (tr?.role === 'admin' && !x.manage) return no(); // group admins cannot remove other admins
       await D.prepare("DELETE FROM chat_members WHERE chat_id=? AND user_id=? AND role!='owner'").bind(x.c.id, +B.user).run(); return J({ ok: 1 });
     }
     if (c === 'group/leave' && post) {
@@ -471,7 +479,7 @@ async function api(req, env, ctx, p, q) {
     }
     if (c === 'join' && post) { // join through a shared link (only if the owner allowed it)
       const g = await D.prepare("SELECT id,allow_add FROM chats WHERE id=? AND kind='group'").bind(+B.chat).first(); if (!g || !g.allow_add) return no();
-      await D.prepare("INSERT INTO chat_members(chat_id,user_id,role) VALUES(?,?,'member') ON CONFLICT(chat_id,user_id) DO UPDATE SET role=CASE WHEN role='owner' THEN 'owner' ELSE 'member' END").bind(g.id, me.tg_id).run(); return J({ ok: 1 });
+      await D.prepare("INSERT INTO chat_members(chat_id,user_id,role) VALUES(?,?,'member') ON CONFLICT(chat_id,user_id) DO UPDATE SET role=CASE WHEN role IN ('owner','admin') THEN role ELSE 'member' END").bind(g.id, me.tg_id).run(); return J({ ok: 1 });
     }
     return no('notfound', 404);
   }
@@ -519,9 +527,9 @@ async function api(req, env, ctx, p, q) {
       return J({ rows: r.results, counts: c.results });
     }
     if (a === 'report_set' && admin && post) { const st = ['resolved', 'dismissed', 'pending'].includes(B.status) ? B.status : 'resolved'; await D.prepare('UPDATE reports SET status=? WHERE id=?').bind(st, B.id).run(); logA(env, ctx, me, 'report ' + st, 'report:' + B.id, ''); return J({ ok: 1 }); }
-    if (a === 'groups' && admin) return J({ rows: (await D.prepare(`SELECT c.id,c.title,c.locked,c.allow_add,c.owner_id,u.full_name oname,u.username ouname,(SELECT COUNT(*) FROM chat_members WHERE chat_id=c.id AND role IN ('member','owner')) members,(SELECT COUNT(*) FROM messages WHERE chat_id=c.id AND is_deleted=0) msgs FROM chats c LEFT JOIN users u ON u.tg_id=c.owner_id WHERE c.kind='group' ORDER BY c.id DESC LIMIT ${lim} OFFSET ${off}`).all()).results });
+    if (a === 'groups' && admin) return J({ rows: (await D.prepare(`SELECT c.id,c.title,c.locked,c.allow_add,c.owner_id,u.full_name oname,u.username ouname,(SELECT COUNT(*) FROM chat_members WHERE chat_id=c.id AND role IN ('member','admin','owner')) members,(SELECT COUNT(*) FROM messages WHERE chat_id=c.id AND is_deleted=0) msgs FROM chats c LEFT JOIN users u ON u.tg_id=c.owner_id WHERE c.kind='group' ORDER BY c.id DESC LIMIT ${lim} OFFSET ${off}`).all()).results });
     if (a === 'group_get' && admin) {
-      const id = +Q('id'), [g, m, ms] = await D.batch([D.prepare("SELECT * FROM chats WHERE id=? AND kind='group'").bind(id), D.prepare("SELECT cm.user_id,cm.role,u.full_name FROM chat_members cm LEFT JOIN users u ON u.tg_id=cm.user_id WHERE cm.chat_id=? AND cm.role IN ('member','owner') ORDER BY cm.role DESC").bind(id), D.prepare('SELECT m.id,m.text,u.full_name FROM messages m LEFT JOIN users u ON u.tg_id=m.user_id WHERE m.chat_id=? AND m.is_deleted=0 ORDER BY m.id DESC LIMIT 40').bind(id)]);
+      const id = +Q('id'), [g, m, ms] = await D.batch([D.prepare("SELECT * FROM chats WHERE id=? AND kind='group'").bind(id), D.prepare("SELECT cm.user_id,cm.role,u.full_name FROM chat_members cm LEFT JOIN users u ON u.tg_id=cm.user_id WHERE cm.chat_id=? AND cm.role IN ('member','admin','owner') ORDER BY CASE cm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END").bind(id), D.prepare('SELECT m.id,m.text,u.full_name FROM messages m LEFT JOIN users u ON u.tg_id=m.user_id WHERE m.chat_id=? AND m.is_deleted=0 ORDER BY m.id DESC LIMIT 40').bind(id)]);
       if (!g.results[0]) return J({ error: 'none' }, 404); return J({ group: g.results[0], members: m.results, msgs: ms.results });
     }
     if (a === 'group_set' && admin && post) {
@@ -531,7 +539,7 @@ async function api(req, env, ctx, p, q) {
       logA(env, ctx, me, 'edit group', 'group:' + g.id, ''); return J({ ok: 1 });
     }
     if (a === 'group_member' && admin && post) {
-      if (B.op === 'add') await D.prepare("INSERT INTO chat_members(chat_id,user_id,role) VALUES(?,?,'member') ON CONFLICT(chat_id,user_id) DO UPDATE SET role=CASE WHEN role='owner' THEN 'owner' ELSE 'member' END").bind(+B.id, +B.user).run();
+      if (B.op === 'add') await D.prepare("INSERT INTO chat_members(chat_id,user_id,role) VALUES(?,?,'member') ON CONFLICT(chat_id,user_id) DO UPDATE SET role=CASE WHEN role IN ('owner','admin') THEN role ELSE 'member' END").bind(+B.id, +B.user).run();
       else await D.prepare("DELETE FROM chat_members WHERE chat_id=? AND user_id=? AND role!='owner'").bind(+B.id, +B.user).run();
       return J({ ok: 1 });
     }
@@ -574,7 +582,7 @@ async function api(req, env, ctx, p, q) {
       const id = +a.slice(5);
       const [u, st, ap, act, ps] = await D.batch([
         D.prepare('SELECT * FROM users WHERE tg_id=?').bind(id),
-        D.prepare('SELECT (SELECT COUNT(*) FROM posts WHERE author_id=?1 AND is_deleted=0) posts,(SELECT COUNT(*) FROM follows WHERE following_id=?1) followers,(SELECT COUNT(*) FROM follows WHERE follower_id=?1) following,(SELECT COALESCE(SUM(likes_count),0) FROM posts WHERE author_id=?1 AND is_deleted=0) likes_received,(SELECT COUNT(*) FROM likes WHERE user_id=?1) likes_given,(SELECT COUNT(*) FROM comments WHERE user_id=?1) comments,(SELECT COALESCE(SUM(views),0) FROM posts WHERE author_id=?1 AND is_deleted=0) views').bind(id),
+        D.prepare('SELECT (SELECT COUNT(*) FROM posts WHERE author_id=?1 AND is_deleted=0) posts,(SELECT COUNT(*) FROM follows WHERE following_id=?1) followers,(SELECT COUNT(*) FROM follows WHERE follower_id=?1) following,(SELECT COALESCE(SUM(likes_count),0) FROM posts WHERE author_id=?1 AND is_deleted=0)+COALESCE((SELECT likes_boost FROM users WHERE tg_id=?1),0) likes_received,(SELECT COUNT(*) FROM likes WHERE user_id=?1) likes_given,(SELECT COUNT(*) FROM comments WHERE user_id=?1) comments,(SELECT COALESCE(SUM(views),0) FROM posts WHERE author_id=?1 AND is_deleted=0) views').bind(id),
         D.prepare('SELECT id,status,reason,reject_reason,created_at FROM applications WHERE user_id=? ORDER BY id DESC').bind(id),
         D.prepare("SELECT 'like' k,l.created_at t,p.caption x FROM likes l JOIN posts p ON p.id=l.post_id WHERE l.user_id=?1 UNION ALL SELECT 'comment',c.created_at,c.text FROM comments c WHERE c.user_id=?1 UNION ALL SELECT 'post',created_at,caption FROM posts WHERE author_id=?1 ORDER BY t DESC LIMIT 40").bind(id),
         D.prepare('SELECT id,type,caption,views,likes_count,comments_count,created_at,is_available,is_deleted FROM posts WHERE author_id=? ORDER BY id DESC LIMIT 60').bind(id)]);
@@ -597,7 +605,7 @@ async function api(req, env, ctx, p, q) {
     }
     if (a === 'recalc' && admin && post) { // counts from the real records
       if (B.type === 'post') await D.prepare('UPDATE posts SET likes_count=(SELECT COUNT(*) FROM likes WHERE post_id=?1),comments_count=(SELECT COUNT(*) FROM comments WHERE post_id=?1 AND is_deleted=0) WHERE id=?1').bind(B.id).run();
-      else await D.prepare('UPDATE users SET followers_boost=0 WHERE tg_id=?').bind(B.id).run();
+      else await D.prepare('UPDATE users SET followers_boost=0,likes_boost=0 WHERE tg_id=?').bind(B.id).run();
       logA(env, ctx, me, 'recalculate ' + B.type, B.type + ':' + B.id, ''); return J({ ok: 1 });
     }
     if (a === 'posts' && admin) { // posts directory
@@ -739,7 +747,7 @@ async function onUpdate(u, env) {
 
 // ---------- DATABASE: tables are created automatically (idempotent) ----------
 // To add a table/column: add it to SCHEMA (or ALTERS), then bump SCHEMA_V by 1. No manual steps.
-const SCHEMA_V = '10';
+const SCHEMA_V = '11';
 const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS settings (\n  key TEXT PRIMARY KEY,\n  value TEXT\n)",
   "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('app_name','Favorite'),\n ('tagline','Connect • Discover • Enjoy'),\n ('theme_primary','#7B2FF7'),\n ('theme_accent','#FFC93C'),\n ('new_badge_hours','24'),\n ('rate_limit_per_hour','100'),\n ('rate_limit_gap_seconds','1'),\n ('privacy_policy','Write your privacy policy here from the admin panel.'),\n ('terms','Write your terms here from the admin panel.'),\n ('support_contact','')",
@@ -783,11 +791,15 @@ const SCHEMA = [
   "INSERT OR IGNORE INTO settings (key,value) VALUES ('chat_enabled','0')",
   "INSERT OR IGNORE INTO settings (key,value) VALUES ('storage_chat_id','')",
   "CREATE TABLE IF NOT EXISTS blocks (user_id INTEGER, blocked_id INTEGER, PRIMARY KEY (user_id, blocked_id))",
-  "INSERT OR IGNORE INTO settings (key,value) VALUES ('public_chat_days','30')"
+  "INSERT OR IGNORE INTO settings (key,value) VALUES ('public_chat_days','30')",
+  "INSERT OR IGNORE INTO settings (key,value) VALUES ('tile_support_name',''),('tile_support_emoji',''),('tile_support_img',''),('tile_public_name',''),('tile_public_emoji',''),('tile_public_img',''),('tile_announce_name',''),('tile_announce_emoji',''),('tile_announce_img',''),('chat_banner_support',''),('chat_banner_public',''),('chat_banner_announce',''),('chat_nav_label',''),('chat_nav_icon','')"
 ];
 const ALTERS = [
   "ALTER TABLE messages ADD COLUMN kind TEXT",
   "ALTER TABLE messages ADD COLUMN reply_to INTEGER",
+  "ALTER TABLE users ADD COLUMN likes_boost INTEGER DEFAULT 0",
+  "ALTER TABLE chats ADD COLUMN descr TEXT",
+  "ALTER TABLE chats ADD COLUMN edit_info INTEGER DEFAULT 0",
   "ALTER TABLE posts ADD COLUMN extra TEXT",
   "ALTER TABLE users ADD COLUMN post_limit_day INTEGER",
   "ALTER TABLE users ADD COLUMN post_limit_total INTEGER",
