@@ -116,6 +116,7 @@ async function chatCtx(env, me, id) { // who can read / write / manage a chat
   return { c, mem, own, gadm, read, post, manage, canedit: manage || (c.kind === 'group' && (gadm || (mem && !!c.edit_info))) };
 }
 
+const brandName = (S, env) => { const t = String(S.watermark_text || '').trim(); return t === '-' ? '' : (t || (env.BOT_USERNAME ? '@' + cleanName(env.BOT_USERNAME) : '')); };
 // which countries may use the app/bot: empty list = every country
 const countryOk = (u, S) => { const al = String(S.allowed_countries || '').split(',').map(x => x.trim()).filter(Boolean); return !al.length || u.role === 'admin' || (!!u.country && al.includes(u.country)); };
 // ---------- API ----------
@@ -159,7 +160,7 @@ async function api(req, env, ctx, p, q) {
       D.prepare('SELECT * FROM form_fields WHERE is_active=1 ORDER BY sort_order'),
       D.prepare('SELECT COUNT(*) n FROM notifications WHERE user_id=? AND is_read=0').bind(me.tg_id)]);
     const { privacy_policy, terms, ...pub } = S;
-    return J({ settings: pub, nav: navList(nav.results, S), country_ok: countryOk(me, S), banners: ban.results, fields: f.results, me, bot: cleanName(env.BOT_USERNAME), unread: un.results[0].n, r2: !!R2(env), quota: me.role === 'super_admin' ? await quotaInfo(env, me, S) : null });
+    return J({ settings: pub, nav: navList(nav.results, S), country_ok: countryOk(me, S), brand: brandName(S, env), banners: ban.results, fields: f.results, me, bot: cleanName(env.BOT_USERNAME), unread: un.results[0].n, r2: !!R2(env), quota: me.role === 'super_admin' ? await quotaInfo(env, me, S) : null });
   }
   if (p === '/api/page') return J({ text: ['privacy_policy', 'terms'].includes(q.get('k')) ? S[q.get('k')] : '' });
 
@@ -204,7 +205,7 @@ async function api(req, env, ctx, p, q) {
     const x = await D.prepare('SELECT * FROM posts WHERE id=? AND is_deleted=0').bind(B.id).first();
     if (!x) return J({ error: 'gone' }, 404);
     const m = x.type === 'photo' ? 'sendPhoto' : 'sendVideo';
-    await tg(env, m, { chat_id: me.tg_id, [x.type === 'photo' ? 'photo' : 'video']: x.file_id, caption: x.caption || '', protect_content: S.protect_content === '1' });
+    await tg(env, m, { chat_id: me.tg_id, [x.type === 'photo' ? 'photo' : 'video']: x.file_id, caption: [x.caption || '', brandName(S, env) && '🎬 ' + brandName(S, env)].filter(Boolean).join('\n\n').slice(0, 1000), protect_content: S.protect_content === '1' });
     ctx.waitUntil(D.prepare('UPDATE posts SET views=views+1 WHERE id=?').bind(x.id).run());
     return J({ ok: 1 });
   }
@@ -752,7 +753,7 @@ async function onUpdate(u, env) {
 
 // ---------- DATABASE: tables are created automatically (idempotent) ----------
 // To add a table/column: add it to SCHEMA (or ALTERS), then bump SCHEMA_V by 1. No manual steps.
-const SCHEMA_V = '12';
+const SCHEMA_V = '13';
 const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS settings (\n  key TEXT PRIMARY KEY,\n  value TEXT\n)",
   "INSERT OR IGNORE INTO settings (key, value) VALUES\n ('app_name','Favorite'),\n ('tagline','Connect • Discover • Enjoy'),\n ('theme_primary','#7B2FF7'),\n ('theme_accent','#FFC93C'),\n ('new_badge_hours','24'),\n ('rate_limit_per_hour','100'),\n ('rate_limit_gap_seconds','1'),\n ('privacy_policy','Write your privacy policy here from the admin panel.'),\n ('terms','Write your terms here from the admin panel.'),\n ('support_contact','')",
@@ -796,7 +797,7 @@ const SCHEMA = [
   "INSERT OR IGNORE INTO settings (key,value) VALUES ('chat_enabled','0')",
   "INSERT OR IGNORE INTO settings (key,value) VALUES ('storage_chat_id','')",
   "CREATE TABLE IF NOT EXISTS blocks (user_id INTEGER, blocked_id INTEGER, PRIMARY KEY (user_id, blocked_id))",
-  "INSERT OR IGNORE INTO settings (key,value) VALUES ('public_chat_days','30'),('allowed_countries','')",
+  "INSERT OR IGNORE INTO settings (key,value) VALUES ('public_chat_days','30'),('allowed_countries',''),('watermark_text','')",
   "INSERT OR IGNORE INTO settings (key,value) VALUES ('tile_support_name',''),('tile_support_emoji',''),('tile_support_img',''),('tile_public_name',''),('tile_public_emoji',''),('tile_public_img',''),('tile_announce_name',''),('tile_announce_emoji',''),('tile_announce_img',''),('chat_banner_support',''),('chat_banner_public',''),('chat_banner_announce',''),('chat_nav_label',''),('chat_nav_icon','')"
 ];
 const ALTERS = [
@@ -891,7 +892,7 @@ async function channelJob(env) {
   const kb = { inline_keyboard: [[{ text: label, url: deepLink(env, b.post_id || '') }]] };
   let sent = 0, fail = 0, cur = b.cursor;
   for (const c of cs) {
-    const r = media ? await tg(env, p.type === 'video' ? 'sendVideo' : 'sendPhoto', { chat_id: c.chat_id, [p.type === 'video' ? 'video' : 'photo']: p.file_id, caption: (p.caption || b.text).slice(0, 900), reply_markup: kb })
+    const r = media ? await tg(env, p.type === 'video' ? 'sendVideo' : 'sendPhoto', { chat_id: c.chat_id, [p.type === 'video' ? 'video' : 'photo']: p.file_id, caption: [p.caption || b.text, brandName(S, env) && '🎬 ' + brandName(S, env)].filter(Boolean).join('\n\n').slice(0, 1000), reply_markup: kb, protect_content: S.protect_content === '1' })
       : await tg(env, 'sendMessage', { chat_id: c.chat_id, text: b.text, reply_markup: kb });
     if (r.status === 429) break;
     if (r.ok) sent++; else { fail++; if ([400, 403].includes(r.status)) await env.DB.prepare('UPDATE channels SET is_active=0 WHERE id=?').bind(c.id).run(); }
