@@ -134,6 +134,8 @@ html,body{overflow-x:hidden;max-width:100vw}
 .npt button{min-width:0}
 html{background:#05010b}body{min-height:100vh}
 #chh b,#chh small{display:block}
+.vw{position:relative}.vw::after{content:var(--wm);position:absolute;right:8px;bottom:8px;z-index:2;font-size:11px;font-weight:800;color:#fff;background:#0007;border:1px solid #ffd35a88;border-radius:10px;padding:2px 8px;pointer-events:none;max-width:70%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.pm.vw::after{bottom:58px;right:10px;font-size:13px}
+.pvh .who{flex:1;min-width:0}.pvh .who>div{min-width:0}.pvh .who b,.pvh .who small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pvh button{flex:0 0 auto}
 </style></head><body>
 <div id="app"></div><div id="pv"></div><div id="sh"></div><div id="toast"></div><nav id="nav"></nav>
 <script>
@@ -170,7 +172,7 @@ async function boot(){
   const sp=tg.initDataUnsafe?.start_param;
   if(sp&&/^p\d+$/.test(sp))openById(+sp.slice(1));else if(sp&&/^g\d+$/.test(sp)&&CHON())joinG(+sp.slice(1));else{try{const a=(await api('ads?place=popup')).ads[0];if(a&&adOk(a))adSheet(a,'Continue ✕',closeSheet)}catch{}}
 }
-function applyTheme(){const s=B.settings,r=document.documentElement.style;r.setProperty('--p',s.theme_primary||'#7B2FF7');r.setProperty('--a',s.theme_accent||'#FFC93C');document.title=s.app_name}
+function applyTheme(){const s=B.settings,r=document.documentElement.style;r.setProperty('--p',s.theme_primary||'#7B2FF7');r.setProperty('--a',s.theme_accent||'#FFC93C');document.title=s.app_name;r.setProperty('--wm',JSON.stringify(B.brand?'🎬 '+B.brand:''))}
 async function refreshBoot(){try{const n=await api('bootstrap');B={...B,...n};applyTheme();navRender();document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.k==CUR))}catch{}}
 function go(k){k=String(k||'home').toLowerCase();CUR=k;inAdmin=0;tg.BackButton?.hide();closeSheet();closePv();document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.k==k));scrollTo(0,0);
   try{if(k=='bcmb')bcView();else if(k=='chat')chatHome();else if(k=='profile')profView().catch(e=>err(e));else if(k=='new'||k=='available')feedView(k);else homeView()}catch(e){toast('Could not open this page');console.error(e)}}
@@ -193,7 +195,7 @@ async function loadFeed(){try{const t=FEED=='search'?'home':FEED;let u=`feed?tab
   r.items.forEach(i=>{if(i.author_id)i.following?FOLL.add(i.author_id):FOLL.delete(i.author_id);g.insertAdjacentHTML('beforeend',i.ad?adCard(i.ad):FEED=='available'?acard(i):vcard(i))});const m=$('#more');if(m)m.hidden=pg==null}catch(e){err(e)}}
 const av=i=>i.photo?`<img class=avs src="${esc(i.photo)}">`:`<span class=avs>👤</span>`;
 const loc=i=>[i.location||i.city,i.pcountry||i.country].filter(Boolean).join(', ');
-function vcard(i){ITEMS[i.id]=i;const tx=i.type=='text';return `<div class=card onclick="openPost(${i.id})"><div class=th>${i.imgs?`<span class=cnt2>🖼 ${i.imgs+1}</span>`:''}${tx?`<div class=txc>${esc((i.caption||'').slice(0,90))}</div>`:`<img src="/t/${i.id}" loading=lazy onerror="this.remove()">`}${i.is_new?'<span class=new>★ NEW</span>':''}${i.type=='video'?`<span class=dur>▶ ${fmt(i.duration)||'Video'}</span>`:i.type=='photo'?'<span class=dur>🖼</span>':''}<div class=ov><div class=who>${av(i)}<div><b>${esc(i.full_name)} ${i.is_verified?'<i class=vf>✔</i>':''}</b><small>📍 ${esc(loc(i))}</small></div></div><span class=eye>❤ ${K(i.likes_count)}<br>👁 ${K(i.views)}</span></div></div></div>`}
+function vcard(i){ITEMS[i.id]=i;const tx=i.type=='text';return `<div class=card onclick="openPost(${i.id})"><div class="th${i.type=='video'?' vw':''}">${i.imgs?`<span class=cnt2>🖼 ${i.imgs+1}</span>`:''}${tx?`<div class=txc>${esc((i.caption||'').slice(0,90))}</div>`:`<img src="/t/${i.id}" loading=lazy onerror="this.remove()">`}${i.is_new?'<span class=new>★ NEW</span>':''}${i.type=='video'?`<span class=dur>▶ ${fmt(i.duration)||'Video'}</span>`:i.type=='photo'?'<span class=dur>🖼</span>':''}<div class=ov><div class=who>${av(i)}<div><b>${esc(i.full_name)} ${i.is_verified?'<i class=vf>✔</i>':''}</b><small>📍 ${esc(loc(i))}</small></div></div><span class=eye>❤ ${K(i.likes_count)}<br>👁 ${K(i.views)}</span></div></div></div>`}
 function acard(i){ITEMS[i.id]=i;const tx=i.type=='text';return `<div class=card onclick="openPost(${i.id})"><div class=th style="height:215px">${tx?`<div class=txc>${esc((i.caption||'').slice(0,140))}</div>`:`<img src="/t/${i.id}" loading=lazy onerror="this.remove()">`}${i.role!='user'?'<span class=prem>👑 Premium</span>':''}<span class=flag>${FLAG[i.pcountry||i.country]||'🌍'} ${esc(i.pcountry||i.country||'')}</span><div class=ov style="flex-direction:column;align-items:stretch;gap:2px"><b>${esc(i.full_name)} ${i.is_verified?'<i class=vf>✔</i>':''}</b><small>📍 ${esc(loc(i))}</small><small>👤 ${esc(i.gender||'')}${i.age?' • '+i.age+' years':''}</small>${i.author_id?`<span class=vp onclick="event.stopPropagation();openUser(${i.author_id})">View Profile →</span>`:''}</div></div></div>`}
 const ADL={channel:'Join',website:'Visit',app:'Open',other:'Open'};
 const adCard=(a,nb)=>`<div class="card ad" style="grid-column:1/-1" onclick="adClick(${a.id})"><span class=tag>Sponsored</span>${a.image?`<img src="${esc(a.image)}" style="width:100%;max-height:160px;object-fit:cover;display:block">`:''}<div class=info><b>${esc(a.title)}</b>${esc(a.text)}${nb?'':`<button class=pb>${esc(a.button_text||ADL[a.kind]||'Open')}</button>`}</div></div>`;
@@ -208,7 +210,7 @@ function adSheet(a,label,done){let s=+a.show_seconds||0;const two=!!a.button2_te
 const fb=a=>`<button class="ghost fb" style="flex:0 0 auto" data-a="${a}" onclick="toggleFollow(${a})">${FOLL.has(a)?'✓ Following':'+ Follow'}</button>`;
 function openPost(id){const i=ITEMS[id];if(!i)return;
   if(!VIEWED.has(id)){VIEWED.add(id);i.views=(i.views||0)+1;api('view',{id}).catch(()=>{})}
-  const a=i.author_id,media=i.type=='text'?`<div class=tx>${esc(i.caption)}</div>`:`<div class=pm id=pm ${i.type=='video'?`onclick="play(${id})"`:''}>${i.imgs?carousel(id,i.imgs):`<img src="/t/${id}" onerror="this.remove()">`}${i.type=='video'?'<span class=play>▶</span>':''}</div>`;
+  const a=i.author_id,media=i.type=='text'?`<div class=tx>${esc(i.caption)}</div>`:`<div class="pm${i.type=='video'?' vw':''}" id=pm ${i.type=='video'?`onclick="play(${id})"`:''}>${i.imgs?carousel(id,i.imgs):`<img src="/t/${id}" onerror="this.remove()">`}${i.type=='video'?'<span class=play>▶</span>':''}</div>`;
   $('#pv').innerHTML=`<div class=pvh><button class=ghost style="flex:0 0 auto" onclick=closePv()>←</button>${a?`<div class=who onclick="closePv();openUser(${a})">${av(i)}<div><b>${esc(i.full_name)} ${i.is_verified?'<i class=vf>✔</i>':''}</b><small>📍 ${esc(loc(i))}</small></div></div>${a!=B.me.tg_id?fb(a)+chatBtn(a):''}`:`<div class=who>${av(i)}<div><b>Private</b></div></div>`}</div>${media}
   <div class=pvf>${i.type!='text'&&i.caption?`<p>${esc(i.caption)}</p>`:''}${i.phone?`<p class=phn>📞 <a href="tel:${esc(i.phone.replace(/\s/g,''))}">${esc(i.phone)}</a><button class=cp onclick="cp('${esc(i.phone)}')">Copy</button></p>`:''}${i.type=='text'&&loc(i)?`<p class=m>📍 ${esc(loc(i))}</p>`:''}
   <div class=acts><button class=ia onclick="like(${id},this)">${i.liked?'❤️':'🤍'} <span>${K(i.likes_count)}</span></button><button class=ia onclick="comments(${id})">💬 ${K(i.comments_count)}</button><button class=ia onclick="share(${id})">${SHI} ${K(i.shares_count)}</button><span class="ia m">👁 ${K(i.views)}</span>${CHON()?`<button class=ia style="flex:0 0 44px" onclick="reportSheet('post',${id})">🚩</button>`:''}</div></div>`;
@@ -221,7 +223,7 @@ async function share(id){try{const r=await api('share',{id});if(r.pid&&tg.shareM
 /* video plays inside the app */
 async function play(id){let a;try{a=(await api('ads?place=before_video')).ads[0]}catch{}
   if(a)adSheet(a,'Play ▶',()=>{closeSheet();startVid(id)});else startVid(id)}
-function startVid(id){const pm=$('#pm');if(!pm)return;pm.onclick=null;pm.innerHTML=`<video id=vd src="/v/${id}?d=${encodeURIComponent(tg.initData)}" poster="/t/${id}" controls autoplay playsinline></video>`;
+function startVid(id){const pm=$('#pm');if(!pm)return;pm.onclick=null;pm.innerHTML=`<video id=vd src="/v/${id}?d=${encodeURIComponent(tg.initData)}" poster="/t/${id}" controls controlsList="nodownload" autoplay playsinline></video>`;
   $('#vd').onerror=()=>{pm.innerHTML=`<div class=tx style="flex-direction:column;gap:14px;text-align:center">This video is too large to play inside the app.<button class=btn onclick="doWatch(${id})">Send it to my chat</button></div>`}}
 async function doWatch(id){try{await api('watch',{id});toast('✅ Sent to your chat');setTimeout(()=>tg.close(),900)}catch(e){err(e)}}
 async function comments(id){try{const r=await api('comments?post_id='+id);
